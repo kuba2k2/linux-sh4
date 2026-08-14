@@ -669,54 +669,13 @@ int pmb_unmap(unsigned long addr)
 static void noinline __uses_jump_to_uncached
 apply_boot_mappings(struct pmb_mapping *uc_mapping, struct pmb_mapping *ram_mapping)
 {
-	int i;
-	unsigned long c2uc;
-	struct pmb_entry *entry;
-	unsigned long flags;
-	unsigned int trash;
-
-	/*
-	 * We are currenly running with the mappings set up by the
-	 * boot loader. These may be excessive, so indentify the
-	 * minimum subset needed to map the kernel text uncached and
-	 * delete the rest.
-	 */
-	trash = 0;
-	for (i=0; i<NR_PMB_ENTRIES; i++) {
-		unsigned long addr, data;
-		unsigned int size;
-		char *start, *end;
-
-		addr = ctrl_inl(mk_pmb_addr(i));
-		data = ctrl_inl(mk_pmb_data(i));
-		if (! (addr & PMB_V))
-			continue;
-
-		size = pmb_size(data);
-		start = (char*)(addr & ~(size-1));
-		end = start + size;
-
-		if ((end <= __uncached_start) || (start >= __uncached_end))
-			__clear_pmb_entry(i);
-		else
-			trash |= 1<<i;
-	}
- 
-
-	/* We can execute this directly, as the current PMB is uncached */
-	if (uc_mapping)
-		__pmb_mapping_set(uc_mapping);
-
-	/*
-	 * The caches may or may not be enabled, so write back the
-	 * data we will need to access through the uncached mapping.
-	 */
-	for (i = 0; i < sizeof(pmbe); i += L1_CACHE_BYTES)
-		__ocbwb(((void *)pmbe) + i);
+	register int i __asm__("r1");
+	register unsigned long c2uc __asm__("r2");
+	register struct pmb_entry *entry __asm__("r3");
+	register unsigned long flags __asm__("r4");
 
 	jump_to_uncached();
 
-	__asm__ __volatile__("add	%0, r15" : : "r"(cached_to_uncached));
 	/*
 	 * We have to be cautious here, as we will temporarily lose access to
 	 * the PMB entry which is mapping main RAM, and so loose access to
@@ -728,11 +687,8 @@ apply_boot_mappings(struct pmb_mapping *uc_mapping, struct pmb_mapping *ram_mapp
 	entry = ram_mapping->entries;
 	flags = ram_mapping->flags;
 
-	for (i=0; i<NR_PMB_ENTRIES; i++) {
-		if (!(trash & (1<<i)))
-			continue;
- 		__clear_pmb_entry(i);
-	}
+	for (i=0; i<NR_PMB_ENTRIES-1; i++)
+		__clear_pmb_entry(i);
 
 	do {
 		entry = (struct pmb_entry*)(((unsigned long)entry) + c2uc);
@@ -747,37 +703,17 @@ apply_boot_mappings(struct pmb_mapping *uc_mapping, struct pmb_mapping *ram_mapp
 	ctrl_outl(i, MMUCR);
 
 	back_to_cached();
-	__asm__ __volatile__("sub	%0, r15" : : "r"(cached_to_uncached));
 }
 
 struct pmb_mapping *uc_mapping, *ram_mapping
 	__attribute__ ((__section__ (".uncached.data")));
-unsigned int uc_stack[128]
-	__attribute__ ((__section__ (".uncached.data")));
 
-static void call_apply_boot_mappings(struct pmb_mapping *uc_mapping,
-		struct pmb_mapping *ram_mapping)
-{
-	register struct pmb_mapping *p1 asm("r4") = uc_mapping;
-	register struct pmb_mapping *p2 asm("r5") = ram_mapping;
-
-	asm volatile(
-		"mov	r15, r8;"
-		"jsr	@%1;"
-		" mov	%0, r15;"
-		"mov	r8, r15;"
-		:
-		: "r"(&uc_stack[ARRAY_SIZE(uc_stack)]),
-		  "r"(&apply_boot_mappings),
-		  "r"(p1), "r"(p2)
-		: "r0", "r1", "r2", "r3", "r8", "t");
-}
 void __init pmb_init(void)
 {
 	int i;
 	int entry;
+	int set_uc_mapping = 1;
 	unsigned long uc_vpn, uc_ppn, uc_flags;
-	int uc_mapping_present;
 
 	/* Create the free list of mappings */
 	pmb_mappings_free = &pmbm[0];
@@ -801,23 +737,32 @@ void __init pmb_init(void)
 #endif
 	ram_mapping = pmb_calc(__MEMORY_START, __MEMORY_SIZE, P1SEG, 0, PMB_C);
 
-	/*
-	 * If we already have the uncached mapping there is no need to set
-	 * it up again. This is also a pretty good indication that we are
-	 * restarting after a kexec, and so the main ram mapping could be
-	 * cached, and it wouldn't be safe to manipulate the PMB directly.
-	 */
 	entry = NR_PMB_ENTRIES-1;
 	__get_pmb_entry(&uc_vpn, &uc_ppn, &uc_flags, entry);
-	uc_mapping_present = ((uc_mapping->virt == uc_vpn) &&
-	     (uc_mapping->phys == uc_ppn) &&
-	     (uc_mapping->flags == uc_flags));
 
+	/* If we already have this mapping don't bother re-doing it */
+	if ((uc_mapping->virt == uc_vpn) &&
+	     (uc_mapping->phys == uc_ppn) &&
+	    ((uc_mapping->flags & PMB_C) == (uc_flags & PMB_C)))
+		set_uc_mapping = 0;
+
+	/* Setup the cached to uncached translation for cache_init */
 	cached_to_uncached = uc_mapping->virt -
 		(((unsigned long)&__uncached_start) &
-		 ~(uc_mapping->entries->size-1));
+		~(uc_mapping->entries->size-1));
 
-	call_apply_boot_mappings(uc_mapping_present ? NULL : uc_mapping, ram_mapping);				
+	/* We should do this through the uncached mapping really */
+	if (set_uc_mapping)
+		__pmb_mapping_set(uc_mapping);
+
+	/* Ensure L1 writeback is done before starting writeback on L2 */
+	__asm__ __volatile__ ("synco" : : : "memory");
+}
+
+void __init pmb_post_init(void)
+{
+	/* Apply all the mappings */
+	apply_boot_mappings(uc_mapping, ram_mapping);
 }
 
 int pmb_virt_to_phys(void *addr, unsigned long *phys, unsigned long *flags)
@@ -956,7 +901,8 @@ subsys_initcall(pmb_sysdev_init);
 
 void __uses_jump_to_uncached stm_hom_pmb_init(void)
 {
-	call_apply_boot_mappings(uc_mapping, ram_mapping);
+	__pmb_mapping_set(uc_mapping);
+	apply_boot_mappings(uc_mapping, ram_mapping);
 
 	/* Now I can call the pmb_sysdev_resume */
 	pmb_sysdev_suspend(NULL, PMSG_ON);

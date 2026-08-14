@@ -54,6 +54,7 @@ bool __in_29bit_mode(void);
 long pmb_remap(unsigned long phys, unsigned long size, unsigned long flags);
 int pmb_unmap(unsigned long addr);
 void pmb_init(void);
+void pmb_post_init(void);
 int pmb_virt_to_phys(void *addr, unsigned long *phys, unsigned long *flags);
 
 #else
