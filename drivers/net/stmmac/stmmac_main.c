@@ -1392,6 +1392,31 @@ static netdev_tx_t stmmac_xmit(struct sk_buff *skb, struct net_device *dev)
 	return NETDEV_TX_OK;
 }
 
+static inline void stmmac_rx_refill_one(struct stmmac_priv *priv,
+					unsigned int entry,
+					struct sk_buff *skb)
+{
+	int bfsize = priv->dma_buf_sz;
+	struct dma_desc *p = priv->dma_rx;
+
+	if (priv->rx_skbuff[entry] != NULL) {
+		pr_err("%s: skb is not NULL\n", __func__);
+		return;
+	}
+
+	priv->rx_skbuff[entry] = skb;
+	priv->rx_skbuff_dma[entry] =
+		dma_map_single(priv->device, skb->data, bfsize,
+			       DMA_FROM_DEVICE);
+	(p + entry)->des2 = priv->rx_skbuff_dma[entry];
+	if (unlikely(priv->plat->has_gmac)) {
+		if (bfsize >= BUF_SIZE_8KiB)
+			(p + entry)->des3 =
+				(p + entry)->des2 + BUF_SIZE_8KiB;
+	}
+	priv->hw->desc->set_rx_owner(p + entry);
+}
+
 static inline void stmmac_rx_refill(struct stmmac_priv *priv)
 {
 	unsigned int rxsize = priv->dma_rx_size;
@@ -1461,6 +1486,13 @@ static int stmmac_rx(struct stmmac_priv *priv, int limit)
 			struct sk_buff *skb;
 			int frame_len;
 
+		        struct sk_buff *new_skb =
+				netdev_alloc_skb_ip_align(priv->dev, priv->dma_buf_sz);
+			if (unlikely(new_skb == NULL)) {
+				pr_err("%s: skb is NULL\n", __func__);
+				continue;
+			}
+
 			frame_len = priv->hw->desc->get_rx_frame_len(p);
 			/* ACS is set; GMAC core strips PAD/FCS for IEEE 802.3
 			 * Type frames (LLC/LLC-SNAP) */
@@ -1513,6 +1545,8 @@ static int stmmac_rx(struct stmmac_priv *priv, int limit)
 			priv->dev->stats.rx_packets++;
 			priv->dev->stats.rx_bytes += frame_len;
 			priv->dev->last_rx = jiffies;
+
+			stmmac_rx_refill_one(priv, entry, new_skb);
 		}
 		entry = next_entry;
 		p = p_next;	/* use prefetched values */
