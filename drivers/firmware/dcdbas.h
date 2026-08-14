@@ -17,7 +17,6 @@
 #define _DCDBAS_H_
 
 #include <linux/device.h>
-#include <linux/input.h>
 #include <linux/sysfs.h>
 #include <linux/types.h>
 
@@ -101,6 +100,8 @@ struct apm_cmd {
 		} __attribute__ ((packed)) longreq;
 	} __attribute__ ((packed)) parameters;
 } __attribute__ ((packed));
+
+int dcdbas_smi_request(struct smi_cmd *smi_cmd);
 
 #endif /* _DCDBAS_H_ */
 
