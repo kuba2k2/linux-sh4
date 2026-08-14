@@ -1036,6 +1036,10 @@ int nand_scan_bbt(struct mtd_info *mtd, struct nand_bbt_descr *bd)
 		mark_bbt_region(mtd, md);
 
 	vfree(buf);
+	if (res == -ENOSPC) {
+		/*Keep bbt in memory if there is not enough space to write it */
+		return 0;
+	}
 	return res;
 }
 
