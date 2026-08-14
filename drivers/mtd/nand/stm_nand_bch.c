@@ -35,6 +35,40 @@
 
 #define NAME	"stm-nand-bch"
 
+struct nand_chip_timing_spec {
+	int id;
+	struct nand_timing_spec timing_spec;
+};
+
+static struct nand_chip_timing_spec custom_timing_specs[] = {
+	{
+		.id = 0xD5,
+		.timing_spec = {
+			.tR = 30,
+			.tCLS = 12,
+			.tCS  = 20,
+			.tALS = 12,
+			.tDS  = 12,
+			.tWP  = 12,
+			.tCLH = 5,
+			.tCH  = 5,
+			.tALH = 5,
+			.tDH  = 5,
+			.tWB  = 100,
+			.tWH  = 10,
+			.tWC  = 25,
+			.tRP  = 12,
+			.tREH = 10,
+			.tRC  = 25,
+			.tREA = 20,
+			.tRHOH  = 25,
+			.tCEA = 25,
+			.tCOH = 20,
+			.tCHZ = 20,
+			.tCSD = 0,
+		}
+	}
+};
 
 /* NANDi BCH Controller properties */
 #define NANDI_BCH_SECTOR_SIZE			1024
@@ -226,7 +260,6 @@ static struct bch_prog bch_prog_erase_block = {
 	.seq_cfg = (SEQ_CFG_GO_STOP |
 		    SEQ_CFG_ERASE),
 };
-
 
 /* Configure BCH read/write/erase programs */
 static void bch_configure_progs(struct nandi_controller *nandi)
@@ -2915,9 +2948,25 @@ static int __devinit stm_nand_bch_probe(struct platform_device *pdev)
 						 &nand_onfi_timing_specs[mode],
 						 bank->timing_relax);
 	} else {
-		dev_warn(&pdev->dev, "No timing data available\n");
+		chip->cmdfunc(mtd, NAND_CMD_READID, 0x00, -1);
+		chip->read_byte(mtd); // don't want manufacturer id for now
+		int id = chip->read_byte(mtd);
+		int id_idx;
+		for (id_idx = 0; id_idx < ARRAY_SIZE(custom_timing_specs); id_idx++) {
+			if (custom_timing_specs[id_idx].id == id) {
+				break;
+			}
+		}
+		if (id_idx < ARRAY_SIZE(custom_timing_specs)) {
+			dev_info(&pdev->dev, "Using custom timing for chip id 0x%02x\n", id);
+			nandi_configure_timing_registers(
+				nandi,
+				&custom_timing_specs[id_idx].timing_spec,
+				bank->timing_relax);
+		} else {
+			dev_warn(&pdev->dev, "No timing data available\n");
+		}
 	}
-
 	/* Derive some working variables */
 	nandi->sectors_per_page = mtd->writesize / NANDI_BCH_SECTOR_SIZE;
 	nandi->blocks_per_device = mtd->size >> chip->phys_erase_shift;
