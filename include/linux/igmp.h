@@ -204,6 +204,7 @@ struct ip_mc_list
 	char			loaded;
 	unsigned char		gsquery;	/* check source marks? */
 	unsigned char		crcount;
+	ktime_t			join_time;
 };
 
 /* V3 exponential field decoding */
