@@ -206,8 +206,8 @@ static int parse_elf_rw(struct elf_info *info, const char *filename,
 		fatal("%s has no symtab?\n", filename);
 
 	/* Check if it is the vmlinux or lkm */
-	lkm_suffix = strstr(filename, ".ko");
-	if (lkm_suffix && (strlen(lkm_suffix) == 3))
+	lkm_suffix = strncmp(filename + strlen(filename) - 3, ".ko", 3);
+       if (lkm_suffix == 0)
 		/* Likely this is a lkm */
 		/*
 		 * ksym->name is an offset with respect to the start of the
