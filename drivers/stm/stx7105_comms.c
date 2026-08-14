@@ -35,8 +35,8 @@ static struct stm_pad_config stx7105_asc0_pio0_pad_config = {
 static struct stm_pad_config stx7105_asc1_pio1_pad_config = {
 	.gpios_num = 4,
 	.gpios = (struct stm_pad_gpio []) {
-		STM_PAD_PIO_OUT(1, 0, 4),	/* TX */
-		STM_PAD_PIO_IN(1, 1, -1),	/* RX */
+		STM_PAD_PIO_OUT_NAMED(1, 0, 4, "TX"),
+		STM_PAD_PIO_IN_NAMED(1, 1, -1, "RX"),
 		STM_PAD_PIO_IN_NAMED(1, 4, -1, "CTS"),
 		STM_PAD_PIO_OUT_NAMED(1, 3, 4, "RTS"),
 	},
@@ -229,6 +229,14 @@ void __init stx7105_configure_asc(int asc, struct stx7105_asc_config *config)
 
 	if (config->is_console)
 		stm_asc_console_device = pdev->id;
+
+	if (config->is_disabled) {
+		struct stm_pad_config *pad_config = plat_data->pad_config;
+
+		BUG_ON(asc != 1);
+		stm_pad_set_pio_in(pad_config, "TX", 0);
+		stm_pad_set_pio_out(pad_config, "RX", 0);
+	}
 
 	stm_asc_configured_devices[stm_asc_configured_devices_num++] = pdev;
 }

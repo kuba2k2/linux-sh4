@@ -36,6 +36,7 @@ void stxh205_early_device_init(void);
 struct stxh205_asc_config {
 	int hw_flow_control;
 	int is_console;
+	int is_disabled;
 };
 void stxh205_configure_asc(int asc, struct stxh205_asc_config *config);
 
