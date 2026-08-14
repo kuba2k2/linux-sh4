@@ -741,8 +741,30 @@ static struct platform_device *stxh205_devices[] __initdata = {
 	&stxh205_devrandom_device,
 };
 
+/*
+  Prevent people to use obsolete SW on new/upgraded
+  units with encrypted USP and encrypted bootfs.
+  This patch can be removed when everyone is using new software
+*/
+extern char *saved_command_line;
 static int __init stxh205_devices_setup(void)
 {
+	if (strstr(saved_command_line, "bnb=") == NULL) {
+		printk(KERN_INFO "This KreaTV SW is too old for this HW. Please upgrade SW\n");
+		gpio_request(stm_gpio(9, 3), "LED_G");
+		gpio_direction_output(stm_gpio(9, 3), 0);
+		gpio_set_value(stm_gpio(9, 3), 0);
+		gpio_request(stm_gpio(3, 0), "LED_R");
+		gpio_direction_output(stm_gpio(3, 0), 0);
+		gpio_set_value(stm_gpio(3, 0), 0);
+		while(1) {
+			mdelay(100);
+			gpio_set_value(stm_gpio(3, 0), 0);
+			mdelay(100);
+			gpio_set_value(stm_gpio(3, 0), 1);
+		}
+	}
+
 	return platform_add_devices(stxh205_devices,
 			ARRAY_SIZE(stxh205_devices));
 }
