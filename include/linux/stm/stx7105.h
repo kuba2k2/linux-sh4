@@ -37,6 +37,7 @@ struct stx7105_asc_config {
 	} routing;
 	int hw_flow_control;
 	int is_console;
+	int is_disabled;
 };
 void stx7105_configure_asc(int asc, struct stx7105_asc_config *config);
 
