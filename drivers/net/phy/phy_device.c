@@ -313,10 +313,12 @@ int phy_connect_direct(struct net_device *dev, struct phy_device *phydev,
 		return rc;
 
 	phy_prepare_link(phydev, handler);
+	/* Make sure higher levels (i.e. Ethtool) returns link
+	   down before the PHY has been properly initialized. */
+	netif_carrier_off(phydev->attached_dev);
 	phy_start_machine(phydev, NULL);
 	if (phydev->irq > 0)
 		phy_start_interrupts(phydev);
-
 	return 0;
 }
 EXPORT_SYMBOL(phy_connect_direct);
@@ -1034,8 +1036,13 @@ static int phy_probe(struct device *dev)
 	phydev->drv = phydrv;
 
 	/* Disable the interrupt if the PHY doesn't support it */
-	if (!(phydrv->flags & PHY_HAS_INTERRUPT))
+	if (!(phydrv->flags & PHY_HAS_INTERRUPT)) {
+		/* Make sure phy interrupts are used. Please verify
+		   that the phy is registered before the MAC if this
+		   BUG has been triggered. */
+		printk(KERN_WARNING "PHY interrupts not enabled\n");
 		phydev->irq = PHY_POLL;
+        }
 
 	mutex_lock(&phydev->lock);
 

@@ -431,7 +431,7 @@ void phy_start_machine(struct phy_device *phydev,
 	phydev->adjust_state = handler;
 
 	INIT_DELAYED_WORK(&phydev->state_queue, phy_state_machine);
-	schedule_delayed_work(&phydev->state_queue, HZ);
+	schedule_delayed_work(&phydev->state_queue, PHY_INIT_TIME);
 }
 
 /**
@@ -768,6 +768,7 @@ static void phy_state_machine(struct work_struct *work)
 			container_of(dwork, struct phy_device, state_queue);
 	int needs_aneg = 0;
 	int err = 0;
+	int use_fast_timer = 0;
 
 	mutex_lock(&phydev->lock);
 
@@ -779,14 +780,17 @@ static void phy_state_machine(struct work_struct *work)
 		case PHY_STARTING:
 		case PHY_READY:
 		case PHY_PENDING:
+			use_fast_timer = 1;
 			break;
 		case PHY_UP:
+			use_fast_timer = 1;
 			needs_aneg = 1;
 
 			phydev->link_timeout = PHY_AN_TIMEOUT;
 
 			break;
 		case PHY_AN:
+			use_fast_timer = 1;
 			err = phy_read_status(phydev);
 
 			if (err < 0)
@@ -841,15 +845,18 @@ static void phy_state_machine(struct work_struct *work)
 			}
 			break;
 		case PHY_NOLINK:
-			err = phy_read_status(phydev);
+			/* Only read link status if we are polling */
+			if (PHY_POLL == phydev->irq) {
+				err = phy_read_status(phydev);
 
-			if (err)
-				break;
+				if (err)
+					break;
 
-			if (phydev->link) {
-				phydev->state = PHY_RUNNING;
-				netif_carrier_on(phydev->attached_dev);
-				phydev->adjust_link(phydev->attached_dev);
+				if (phydev->link) {
+					phydev->state = PHY_RUNNING;
+					netif_carrier_on(phydev->attached_dev);
+					phydev->adjust_link(phydev->attached_dev);
+				}
 			}
 			break;
 		case PHY_FORCING:
@@ -962,5 +969,8 @@ static void phy_state_machine(struct work_struct *work)
 	if (err < 0)
 		phy_error(phydev);
 
-	schedule_delayed_work(&phydev->state_queue, PHY_STATE_TIME * HZ);
+	if (use_fast_timer)
+		schedule_delayed_work(&phydev->state_queue, PHY_INIT_TIME);
+	else
+		schedule_delayed_work(&phydev->state_queue, PHY_STATE_TIME);
 }
