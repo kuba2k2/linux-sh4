@@ -1148,9 +1148,15 @@ static uint8_t mirror_pattern[] = {'1', 't', 'b', 'B' };
 static struct nand_bbt_descr bbt_main_descr = {
 	.options = NAND_BBT_LASTBLOCK | NAND_BBT_CREATE | NAND_BBT_WRITE
 		| NAND_BBT_2BIT | NAND_BBT_VERSION | NAND_BBT_PERCHIP,
+#ifdef CONFIG_KREATV_VIP19X3
+	.offs =	0,
+	.len = 4,
+	.veroffs = 5,
+#else
 	.offs =	8,
 	.len = 4,
 	.veroffs = 12,
+#endif
 	.maxblocks = 4,
 	.pattern = bbt_pattern
 };
@@ -1158,9 +1164,15 @@ static struct nand_bbt_descr bbt_main_descr = {
 static struct nand_bbt_descr bbt_mirror_descr = {
 	.options = NAND_BBT_LASTBLOCK | NAND_BBT_CREATE | NAND_BBT_WRITE
 		| NAND_BBT_2BIT | NAND_BBT_VERSION | NAND_BBT_PERCHIP,
+#ifdef CONFIG_KREATV_VIP19X3
+	.offs =	0,
+	.len = 4,
+	.veroffs = 5,
+#else
 	.offs =	8,
 	.len = 4,
 	.veroffs = 12,
+#endif
 	.maxblocks = 4,
 	.pattern = mirror_pattern
 };
