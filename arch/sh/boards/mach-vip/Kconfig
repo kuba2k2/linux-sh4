@@ -1,0 +1,64 @@
+menu "KreaTV VIP Options"
+
+config KREATV_VIP
+	bool "VIP KreaTV board"
+	help
+	  Configure for KreaTV VIP board.
+
+choice
+        prompt "Board type"
+        depends on KREATV_VIP
+
+        config KREATV_VIP19X3
+	bool "VIP19x3"
+	select CPU_SUBTYPE_STX7105
+	help
+	  Configure for KreaTV VIP19x3 board.
+
+        config KREATV_VIP28X3
+	bool "VIP28x3"
+	select CPU_SUBTYPE_STXH205
+	select SYS_SUPPORTS_PCI
+	help
+	  Configure for KreaTV VIP28x3 board.
+
+        config KREATV_VIP_OTHER
+        bool "VIPOTHER"
+        help
+          Configure for other KreaTV board.
+endchoice
+
+choice
+        prompt "EPR Type"
+        depends on KREATV_VIP28X3
+
+	config KREATV_VIP28X3_EPR2
+	bool "VIP28x3_EPR2"
+	select MTD_NAND_STM_AFM
+	help
+	  Configure for KreaTV VIP28x3 EPR2 board.
+
+	config KREATV_VIP28X3_EPR3
+	bool "VIP28x3_EPR3"
+	select MTD_NAND_STM_BCH
+	help
+	  Configure for KreaTV VIP28x3 EPR3 board.
+endchoice
+
+config VIP_STAPI_MEMORY_SIZE
+	hex "Memory reserved for STAPI"
+	depends on KREATV_VIP
+        range 0x00a00000 0x08000000
+	default "0x03c00000"
+
+config VIP_GFX_MEMORY_SIZE
+	hex "Memory reserved for graphics"
+	depends on KREATV_VIP
+        range 0x0 0x04000000
+	default "0x01c00000"
+
+config VIP_BIGPHYSAREA_SIZE
+	int "Memory reserved for the bigphysarea feature in page size blocks (4096 bytes)"
+	depends on KREATV_VIP
+	default 400
+endmenu
