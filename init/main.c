@@ -269,8 +269,7 @@ static int __init unknown_bootoption(char *param, char *val)
 	}
 
 	/* Handle obsolete-style parameters */
-	if (obsolete_checksetup(param))
-		return 0;
+	obsolete_checksetup(param);
 
 	/* Unused module parameter. */
 	if (strchr(param, '.') && (!val || strchr(param, '.') < val))
@@ -814,6 +813,9 @@ static noinline int init_post(void)
 	system_state = SYSTEM_RUNNING;
 	numa_default_policy();
 
+#ifdef CONFIG_KREATV_VIP
+	sys_mknod((const char __user *) "/dev/console", S_IFCHR | 0644, 5 << 8 | 1);
+#endif
 	if (sys_open((const char __user *) "/dev/console", O_RDWR, 0) < 0)
 		printk(KERN_WARNING "Warning: unable to open an initial console.\n");
 
@@ -839,6 +841,9 @@ static noinline int init_post(void)
 		printk(KERN_WARNING "Failed to execute %s.  Attempting "
 					"defaults...\n", execute_command);
 	}
+#ifdef CONFIG_KREATV_VIP
+	run_init_process("/init");
+#endif
 	run_init_process("/sbin/init");
 	run_init_process("/etc/init");
 	run_init_process("/bin/init");
