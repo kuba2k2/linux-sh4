@@ -44,6 +44,7 @@ ohci_st40_start(struct usb_hcd *hcd)
 
 	return 0;
 }
+
 #ifdef CONFIG_PM
 static int stm_ohci_bus_suspend(struct usb_hcd *hcd)
 {
@@ -105,7 +106,9 @@ static int ohci_hcd_stm_probe(struct platform_device *pdev)
 
 	stm_usb_pdev = to_platform_device(pdev->dev.parent);
 
-	res = platform_get_resource(stm_usb_pdev, IORESOURCE_MEM, 1);
+	res = platform_get_resource_byname(stm_usb_pdev,
+			IORESOURCE_MEM, "ohci");
+	BUG_ON(!res);
 	hcd->rsrc_start = res->start;
 	hcd->rsrc_len = res->end - res->start;
 
@@ -124,7 +127,9 @@ static int ohci_hcd_stm_probe(struct platform_device *pdev)
 
 	ohci_hcd_init(hcd_to_ohci(hcd));
 
-	res = platform_get_resource(stm_usb_pdev, IORESOURCE_IRQ, 1);
+	res = platform_get_resource_byname(stm_usb_pdev,
+			IORESOURCE_IRQ, "ohci");
+	BUG_ON(!res);
 	retval = usb_add_hcd(hcd, res->start, 0);
 	if (retval == 0) {
 #ifdef CONFIG_PM
@@ -149,11 +154,15 @@ static int ohci_hcd_stm_remove(struct platform_device *pdev)
 {
 	struct usb_hcd *hcd = platform_get_drvdata(pdev);
 
+	if (!hcd)
+		return 0;
+
 	usb_remove_hcd(hcd);
 	iounmap(hcd->regs);
 	release_mem_region(hcd->rsrc_start, hcd->rsrc_len);
 	usb_put_hcd(hcd);
 
+	platform_set_drvdata(pdev, NULL);
 	return 0;
 }
 
@@ -164,3 +173,42 @@ static struct platform_driver ohci_hcd_stm_driver = {
 		.name = "stm-ohci",
 	},
 };
+
+#ifdef CONFIG_PM
+static DEFINE_MUTEX(stm_ohci_usb_mutex); /* to serialize the operations.. */
+
+
+int stm_ohci_hcd_unregister(struct platform_device *dev)
+{
+	struct usb_hcd *hcd = platform_get_drvdata(dev);
+	int ret = 0;
+
+	if (!hcd)
+		return ret;
+
+	mutex_lock(&stm_ohci_usb_mutex);
+	ret = ohci_hcd_stm_remove(dev);
+	mutex_unlock(&stm_ohci_usb_mutex);
+	if (ret)
+		dgb_print("[STM][USB] Error on %s 0x%x\n",
+			  __FUNCTION__, dev);
+	return ret;
+
+}
+EXPORT_SYMBOL(stm_ohci_hcd_unregister);
+
+int stm_ohci_hcd_register(struct platform_device *dev)
+{
+	int ret = 0;
+
+	mutex_lock(&stm_ohci_usb_mutex);
+	ret = ohci_hcd_stm_probe(dev);
+	mutex_unlock(&stm_ohci_usb_mutex);
+	if (ret)
+		dgb_print("[STM][USB] Error on %s 0x%x\n",
+			  __FUNCTION__, dev);
+
+	return ret;
+}
+EXPORT_SYMBOL(stm_ohci_hcd_register);
+#endif

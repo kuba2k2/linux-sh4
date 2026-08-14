@@ -724,6 +724,8 @@ struct gendisk *alloc_disk_node(int minors, int node_id)
 
 	disk = kmalloc_node(sizeof(struct gendisk),
 				GFP_KERNEL | __GFP_ZERO, node_id);
+
+	memleak_not_leak(disk);
 	if (disk) {
 		if (!init_disk_stats(disk)) {
 			kfree(disk);

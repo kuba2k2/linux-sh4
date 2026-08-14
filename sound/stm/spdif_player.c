@@ -1554,7 +1554,7 @@ static int snd_stm_spdif_player_probe(struct platform_device *pdev)
 
 	/* FDMA transfer size depends (among others ;-) on FIFO length,
 	 * which is:
-	 * - 6 cells (24 bytes) in STx710x and STx7200 cut 1.0
+	 * - 6 cells (24 bytes) in STx7100/9 and STx7200 cut 1.0
 	 * - 30 cells (120 bytes) in STx7111 and STx7200 cut 2.0. */
 
 	if (spdif_player->ver < ver__AUD_SPDIF__65_2_0)

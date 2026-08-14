@@ -214,8 +214,7 @@ EXPORT_SYMBOL(phy_disconnect);
 
 static int phy_compare_id(struct device *dev, void *data)
 {
-	return 1;
-	//return strcmp((char *)data, dev->bus_id) ? 0 : 1;
+	return strcmp((char *)data, dev->bus_id) ? 0 : 1;
 }
 
 /**

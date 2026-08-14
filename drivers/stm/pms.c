@@ -743,17 +743,9 @@ static void pms_update_constraint(struct pms_constraint *constraint)
 			printk(KERN_INFO "pms resumes device %s\n",
 				dev->bus_id);
 			resume_device(dev);
-			/* ...and moves into the active list...*/
-			mutex_lock(&dpm_list_mtx);
-			list_move_tail(&dev->power.entry, &dpm_active);
-			mutex_unlock(&dpm_list_mtx);
 		} else if (!suspend_device(dev, PMSG_SUSPEND)) {
 			printk(KERN_INFO "pms suspends device %s\n",
 				dev->bus_id);
-			/* ...and moves into the inactive list... */
-			mutex_lock(&dpm_list_mtx);
-			list_move(&dev->power.entry, &dpm_off);
-			mutex_unlock(&dpm_list_mtx);
 		}
 		return;
 	}/* switch... */
@@ -909,10 +901,12 @@ int pms_global_standby(pms_standby_t state)
 EXPORT_SYMBOL(pms_global_standby);
 
 #ifdef CONFIG_STM_LPC
+#include <linux/stm/lpc.h>
 int pms_set_wakeup_timers(unsigned long long second)
 {
-	return 0;
+	return stlpc_set(1, second);
 }
+EXPORT_SYMBOL(pms_set_wakeup_timers);
 #endif
 
 enum {

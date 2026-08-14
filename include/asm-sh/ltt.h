@@ -10,7 +10,7 @@
 
 #include <linux/ltt-core.h>
 #include <linux/timer.h>
-#include <asm/clock.h>
+#include <linux/clk.h>
 
 #define LTT_HAS_TSC
 

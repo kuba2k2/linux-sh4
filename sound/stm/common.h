@@ -75,9 +75,10 @@ int snd_stm_conv_unmute(struct snd_stm_conv_group *group);
  */
 
 struct snd_stm_fsynth_info {
-	int ver;
-
 	int channels_from, channels_to;
+	int no_fs_en; /* Set if FS_EN bits are not to be set */
+	int value_pcm_clk_sel; /* PCM_CLK_SEL "use fsynth clock" value */
+	int value_ref_clk_in; /* REF_CLK_IN "use 30Mhz clock" value */
 };
 
 

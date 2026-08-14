@@ -273,6 +273,11 @@ config LOG_BUF_SHIFT
 config CPUSETS
 	bool "Cpuset support"
 	depends on SMP
+	#
+	# disabled for now - depends on control groups, which
+	# are hard to backport:
+	#
+	depends on 0
 	help
 	  This option will let you create and manage CPUSETs which
 	  allow dynamically partitioning a system into sets of CPUs and
@@ -280,6 +285,27 @@ config CPUSETS
 	  This is primarily useful on large SMP or NUMA systems.
 
 	  Say N if unsure.
+
+config FAIR_GROUP_SCHED
+	bool "Fair group CPU scheduler"
+	default n
+	depends on EXPERIMENTAL
+	help
+	  This feature lets CPU scheduler recognize task groups and control CPU
+	  bandwidth allocation to such task groups.
+
+choice
+	depends on FAIR_GROUP_SCHED
+	prompt "Basis for grouping tasks"
+	default FAIR_USER_SCHED
+
+config FAIR_USER_SCHED
+	bool "user id"
+	help
+	  This option will choose userid as the basis for grouping
+	  tasks, thus providing equal CPU bandwidth to each user.
+
+endchoice
 
 config SYSFS_DEPRECATED
 	bool "Create deprecated sysfs files"
@@ -458,6 +484,14 @@ config ELF_CORE
 	help
 	  Enable support for generating core dumps. Disabling saves about 4k.
 
+config FULL_PANIC
+	default y
+	bool "Full panic reporting data" if EMBEDDED
+	help
+	  This includes text descriptions of panics in addition to stack dumps.
+          Disabling compiles out the explanations for panics, saving
+	  string space. Use with caution.
+
 config BASE_FULL
 	default y
 	bool "Enable full-sized data structures for core" if EMBEDDED
@@ -465,6 +499,36 @@ config BASE_FULL
 	  Disabling this option reduces the size of miscellaneous core
 	  kernel data structures. This saves memory on small machines,
 	  but may reduce performance.
+
+config NET_SMALL
+	default n
+	bool "Enable various size reductions for networking" if EMBEDDED
+	help
+	  This reduces the size of miscellaneous networking data structures.
+          Currently a placeholder.
+
+config INETPEER
+	default y
+	bool "Enable INET peer information storage" if EMBEDDED
+	help
+ 	  This allows storing various information about network peers.
+ 	  Disabling saves about 2k.
+
+config NET_SK_FILTER
+	default y
+	depends NET
+	bool "Enable network socket filter" if EMBEDDED
+	help
+	 This enables the basic kernel level socket filtering, not to
+	 be confused with netfilter. Required by PPP.
+
+config ETHTOOL
+	depends NET
+	default y
+	 bool "Enable ethtool support" if EMBEDDED
+	 help
+	 Disabling this option removes support for configuring
+	 ethernet device features via ethtool. Saves about 6k.
 
 config FUTEX
 	bool "Enable futex support" if EMBEDDED
@@ -527,6 +591,16 @@ config SHMEM
 	  to userspace as tmpfs if TMPFS is enabled. Disabling this
 	  option replaces shmem and tmpfs with the much simpler ramfs code,
 	  which may be appropriate on small systems without swap.
+
+config CRC32_TABLES
+	depends CRC32
+	default y
+	bool "Calculate CRC32 with tables" if EMBEDDED
+	help
+	  This option enables use of tables for CRC calculation. Disabling
+          reduces kernel size by about 2K. This may actually result in
+          faster code on machines with limited memory bandwidth.
+
 
 config VM_EVENT_COUNTERS
 	default y
@@ -597,6 +671,10 @@ endmenu		# General setup
 config RT_MUTEXES
 	boolean
 	select PLIST
+
+config CRC32_CALC
+	default !CRC32_TABLES
+	bool
 
 config TINY_SHMEM
 	default !SHMEM

@@ -305,6 +305,11 @@ struct Scsi_Host *scsi_host_alloc(struct scsi_host_template *sht, int privsize)
 	if (!shost)
 		return NULL;
 
+	/* kmemleak cannot guess the object type because the block
+	 * size is different from the object size
+	 */
+	memleak_typeid(shost, struct Scsi_Host);
+
 	shost->host_lock = &shost->default_lock;
 	spin_lock_init(shost->host_lock);
 	shost->shost_state = SHOST_CREATED;

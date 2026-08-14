@@ -470,7 +470,7 @@ static int __init device_init(void)
 		/* and it was causing tuner failure problem on cut1,                      */
 		/* therefore, we used to comment this cut1 in IP partition patch          */
 		/* This requires fitting jumpers J52A 1-2 and J52B 4-5                    */
-		stx7141_configure_usb(1); 
+		/*stx7141_configure_usb(1);*/     /*USB-2B Over current line multiplexed with TunerAgc*/ 
 		
 		/*As per Sti7141 S/W Arc doc v0.5.0==>both USB1.1 given to eCM*/
 		/* stx7141_configure_usb(2); */

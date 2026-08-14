@@ -876,7 +876,7 @@ static int snd_stm_pcm_reader_probe(struct platform_device *pdev)
 
 	/* FDMA transfer size depends (among others ;-) on FIFO length,
 	 * which is:
-	 * - 2 cells (8 bytes) in STx710x and STx7200 cut 1.0
+	 * - 2 cells (8 bytes) in STx7100/9 and STx7200 cut 1.0
 	 * - 70 cells (280 bytes) in STx7111 and STx7200 cut 2.0. */
 
 	if (pcm_reader->ver < ver__AUD_PCMIN__65_3_1)

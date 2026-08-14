@@ -82,9 +82,10 @@ static struct platform_device fsynth = {
 		},
 	},
 	.dev.platform_data = &(struct snd_stm_fsynth_info) {
-		.ver = 4,
 		.channels_from = 0,
 		.channels_to = 3,
+		.value_pcm_clk_sel = 1,
+		.value_ref_clk_in = 1,
 	},
 };
 
@@ -517,11 +518,6 @@ static int __init snd_stm_stx7141_init(void)
 		result = -EINVAL;
 		goto error_soc_type;
 	}
-
-	/* Cut 2.0 presumably will bring something new into the
-	 * matter, so above configuration must be checked!
-	 * - transfer_sizes (FIFO sizes has changed) */
-	WARN_ON(cpu_data->cut_major > 1);
 
 	/* Ugly but quick hack to have SPDIF player & I2S to SPDIF
 	 * converters enabled without loading STMFB...

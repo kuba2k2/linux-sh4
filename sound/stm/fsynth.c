@@ -45,6 +45,9 @@
  * (which is 30MHz in our case) by 8... */
 #define PLL_FREQ 8 * 30 * 1000 * 1000
 
+/* Number of synthesizer channels */
+#define CHANNELS_MAX 4
+
 
 
 /*
@@ -62,19 +65,15 @@ struct snd_stm_fsynth_channel {
 
 struct snd_stm_fsynth {
 	/* System informations */
+	struct snd_stm_fsynth_info *info;
 	const char *bus_id;
-	int ver; /* IP version, used by register access macros */
-	int channels_max;
 
 	/* Resources */
 	struct resource *mem_region;
 	void *base;
 
-	/* Environment settings */
-	int channels_from, channels_to;
-
 	/* Runtime data */
-	struct snd_stm_fsynth_channel *channels;
+	struct snd_stm_fsynth_channel channels[CHANNELS_MAX];
 
 	struct snd_info_entry *proc_entry;
 
@@ -290,8 +289,8 @@ static int snd_stm_fsynth_channel_configure(struct snd_stm_fsynth *fsynth,
 
 	snd_stm_assert(fsynth, return -EINVAL);
 	snd_stm_magic_assert(fsynth, return -EINVAL);
-	snd_stm_assert(channel >= fsynth->channels_from, return -EINVAL);
-	snd_stm_assert(channel <= fsynth->channels_to, return -EINVAL);
+	snd_stm_assert(channel >= fsynth->info->channels_from, return -EINVAL);
+	snd_stm_assert(channel <= fsynth->info->channels_to, return -EINVAL);
 
 	/*             a
 	 * F = f + --------- * f = f + d
@@ -487,8 +486,10 @@ struct snd_stm_fsynth_channel *snd_stm_fsynth_get_channel(const char *bus_id,
 		struct snd_stm_fsynth *fsynth = dev_get_drvdata(device);
 
 		snd_stm_magic_assert(fsynth, return NULL);
-		snd_stm_assert(output >= fsynth->channels_from, return NULL);
-		snd_stm_assert(output <= fsynth->channels_to, return NULL);
+		snd_stm_assert(output >= fsynth->info->channels_from,
+				return NULL);
+		snd_stm_assert(output <= fsynth->info->channels_to,
+				return NULL);
 
 		return &fsynth->channels[output];
 	}
@@ -563,7 +564,7 @@ static void snd_stm_fsynth_dump_registers(struct snd_info_entry *entry,
 	snd_iprintf(buffer, "AUDCFG_FSYN_CFG (offset 0x00) = 0x%08x\n",
 			get__AUDCFG_FSYN_CFG(fsynth));
 
-	for (i = 0; i < fsynth->channels_max; i++) {
+	for (i = 0; i < CHANNELS_MAX; i++) {
 		DUMP_REGISTER(MD, i);
 		DUMP_REGISTER(PE, i);
 		DUMP_REGISTER(SDIV, i);
@@ -588,12 +589,13 @@ static int snd_stm_fsynth_register(struct snd_device *snd_device)
 	/* Initialize & reset synthesizer */
 
 	value |= mask__AUDCFG_FSYN_CFG__RSTP__RESET(fsynth);
-	for (i = fsynth->channels_from; i <= fsynth->channels_to; i++) {
+	for (i = fsynth->info->channels_from; i <= fsynth->info->channels_to;
+			i++) {
 		snd_stm_printd(0, "Enabling synthesizer '%s' channel %d\n",
 				fsynth->bus_id, i);
-		value |= mask__AUDCFG_FSYN_CFG__PCM_CLK_SEL__FSYNTH(fsynth, i);
-		if (fsynth->ver != ver__AUDCFG_FSYN__65_2_1_2 &&
-				fsynth->ver != ver__AUDCFG_FSYN__65_3_3)
+		value |= fsynth->info->value_pcm_clk_sel <<
+				shift__AUDCFG_FSYN_CFG__PCM_CLK_SEL(fsynth, i);
+		if (!fsynth->info->no_fs_en)
 			value |= mask__AUDCFG_FSYN_CFG__FS_EN__ENABLED(fsynth,
 					i);
 		value |= mask__AUDCFG_FSYN_CFG__NSB__ACTIVE(fsynth, i);
@@ -601,7 +603,8 @@ static int snd_stm_fsynth_register(struct snd_device *snd_device)
 	value |= mask__AUDCFG_FSYN_CFG__NPDA__NORMAL(fsynth);
 	value |= mask__AUDCFG_FSYN_CFG__NDIV__27_30_MHZ(fsynth);
 	value |= mask__AUDCFG_FSYN_CFG__BW_SEL__GOOD_REFERENCE(fsynth);
-	value |= mask__AUDCFG_FSYN_CFG__REF_CLK_IN__30_MHZ_CLOCK(fsynth);
+	value |= fsynth->info->value_ref_clk_in <<
+			shift__AUDCFG_FSYN_CFG__REF_CLK_IN(fsynth);
 
 	set__AUDCFG_FSYN_CFG(fsynth, value);
 	barrier();
@@ -636,9 +639,9 @@ static int snd_stm_fsynth_disconnect(struct snd_device *snd_device)
 	/* Disable synthesizer */
 
 	value |= mask__AUDCFG_FSYN_CFG__RSTP__RESET(fsynth);
-	for (i = fsynth->channels_from; i <= fsynth->channels_to; i++) {
-		if (fsynth->ver != ver__AUDCFG_FSYN__65_2_1_2 &&
-				fsynth->ver != ver__AUDCFG_FSYN__65_3_3)
+	for (i = fsynth->info->channels_from; i <= fsynth->info->channels_to;
+			i++) {
+		if (!fsynth->info->no_fs_en)
 			value |= mask__AUDCFG_FSYN_CFG__FS_EN__DISABLED(fsynth,
 					i);
 		value |= mask__AUDCFG_FSYN_CFG__NSB__STANDBY(fsynth, i);
@@ -664,22 +667,12 @@ static struct snd_device_ops snd_stm_fsynth_snd_device_ops = {
 static int snd_stm_fsynth_probe(struct platform_device *pdev)
 {
 	int result = 0;
-	struct snd_stm_fsynth_info *fsynth_info = pdev->dev.platform_data;
 	struct snd_stm_fsynth *fsynth;
-	int channels_max;
 	int i;
 
 	snd_stm_printd(0, "--- Probing device '%s'...\n", pdev->dev.bus_id);
 
-	snd_stm_assert(fsynth_info != NULL, return -EINVAL);
-
-	if (fsynth_info->ver < ver__AUDCFG_FSYN__65_2_1_2)
-		channels_max = 3;
-	else
-		channels_max = 4;
-
-	fsynth = kzalloc(sizeof(*fsynth) + (channels_max *
-			sizeof(*fsynth->channels)), GFP_KERNEL);
+	fsynth = kzalloc(sizeof(*fsynth), GFP_KERNEL);
 	if (!fsynth) {
 		snd_stm_printe("Can't allocate memory "
 				"for a device description!\n");
@@ -687,12 +680,10 @@ static int snd_stm_fsynth_probe(struct platform_device *pdev)
 		goto error_alloc;
 	}
 	snd_stm_magic_set(fsynth);
-	fsynth->ver = fsynth_info->ver;
-	snd_stm_assert(fsynth->ver > 0, return -EINVAL);
+	fsynth->info = pdev->dev.platform_data;
+	snd_stm_assert(fsynth->info != NULL, return -EINVAL);
 	fsynth->bus_id = pdev->dev.bus_id;
-	fsynth->channels_max = channels_max;
-	fsynth->channels = (void *)fsynth + sizeof(*fsynth);
-	for (i = 0; i < channels_max; i++) {
+	for (i = 0; i < CHANNELS_MAX; i++) {
 		fsynth->channels[i].fsynth = fsynth;
 		snd_stm_magic_set(&fsynth->channels[i]);
 	}
@@ -704,15 +695,14 @@ static int snd_stm_fsynth_probe(struct platform_device *pdev)
 		goto error_memory_request;
 	}
 
-	fsynth->channels_from = fsynth_info->channels_from;
-	fsynth->channels_to = fsynth_info->channels_to;
-	snd_stm_assert(fsynth->channels_from < fsynth->channels_to,
+	snd_stm_assert(fsynth->info->channels_from < fsynth->info->channels_to,
 			return -EINVAL);
-	snd_stm_assert(fsynth->channels_from >= 0, return -EINVAL);
-	snd_stm_assert(fsynth->channels_to < channels_max, return -EINVAL);
+	snd_stm_assert(fsynth->info->channels_from >= 0, return -EINVAL);
+	snd_stm_assert(fsynth->info->channels_to < CHANNELS_MAX,
+			return -EINVAL);
 
 	snd_stm_printd(0, "Used synthesizer channels: %d to %d\n",
-			fsynth->channels_from, fsynth->channels_to);
+			fsynth->info->channels_from, fsynth->info->channels_to);
 
 	/* ALSA component */
 
@@ -750,10 +740,8 @@ static int snd_stm_fsynth_remove(struct platform_device *pdev)
 
 	snd_stm_memory_release(fsynth->mem_region, fsynth->base);
 
-	for (i = 0; i < fsynth->channels_max; i++) {
-		fsynth->channels[i].fsynth = fsynth;
+	for (i = 0; i < CHANNELS_MAX; i++)
 		snd_stm_magic_clear(&fsynth->channels[i]);
-	}
 	snd_stm_magic_clear(fsynth);
 	kfree(fsynth);
 

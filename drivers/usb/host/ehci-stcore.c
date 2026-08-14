@@ -11,7 +11,7 @@
 
 #include <linux/platform_device.h>
 #include <linux/stm/soc.h>
-#include "./hcd-stm.h"
+#include "hcd-stm.h"
 
 /* Define a bus wrapper IN/OUT threshold of 128 */
 #define AHB2STBUS_INSREG01_OFFSET       (0x10 + 0x84) /* From EHCI_BASE */
@@ -26,11 +26,24 @@
 #define dgb_print(fmt, args...)
 #endif
 
-static int ehci_st40_reset(struct usb_hcd *hcd)
+static int stm_ehci_reset(struct usb_hcd *hcd)
 {
+	struct ehci_hcd *ehci = hcd_to_ehci(hcd);
+	int retval;
+
+	dgb_print("\n");
+	retval = ehci_halt(ehci);
+	if (retval)
+		return retval;
+
 	writel(AHB2STBUS_INOUT_THRESHOLD,
 	       hcd->regs + AHB2STBUS_INSREG01_OFFSET);
-	return ehci_init(hcd);
+
+	retval = ehci_init(hcd);
+	if (retval)
+		return retval;
+
+	return ehci_reset(ehci);
 }
 
 #ifdef CONFIG_PM
@@ -63,7 +76,8 @@ static const struct hc_driver ehci_stm_hc_driver = {
 	/*
 	 * basic lifecycle operations
 	 */
-	.reset = ehci_st40_reset,
+	.reset = stm_ehci_reset,
+
 	.start = ehci_run,
 	.stop = ehci_stop,
 	.shutdown = ehci_shutdown,
@@ -97,11 +111,15 @@ static int ehci_hcd_stm_remove(struct platform_device *pdev)
 {
 	struct usb_hcd *hcd = platform_get_drvdata(pdev);
 
+	if (!hcd)
+		return 0;
+
 	usb_remove_hcd(hcd);
 	iounmap(hcd->regs);
 	release_mem_region(hcd->rsrc_start, hcd->rsrc_len);
 	usb_put_hcd(hcd);
 
+	platform_set_drvdata(pdev, NULL);
 	return 0;
 }
 
@@ -123,7 +141,9 @@ static int ehci_hcd_stm_probe(struct platform_device *pdev)
 
 	stm_usb_pdev = to_platform_device(pdev->dev.parent);
 
-	res = platform_get_resource(stm_usb_pdev, IORESOURCE_MEM, 0);
+	res = platform_get_resource_byname(stm_usb_pdev,
+			IORESOURCE_MEM, "ehci");
+	BUG_ON(!res);
 	hcd->rsrc_start = res->start;
 	hcd->rsrc_len = res->end - res->start;
 
@@ -150,8 +170,10 @@ static int ehci_hcd_stm_probe(struct platform_device *pdev)
 /*
  * Fix the reset port issue on a load-unload-load sequence
  */
-	ehci->has_reset_port_bug = 1,
-	res = platform_get_resource(stm_usb_pdev, IORESOURCE_IRQ, 0);
+	ehci->has_reset_port_bug = 1;
+	res = platform_get_resource_byname(stm_usb_pdev,
+			IORESOURCE_IRQ, "ehci");
+	BUG_ON(!res);
 	retval = usb_add_hcd(hcd, res->start, 0);
 	if (retval == 0) {
 #ifdef CONFIG_PM
@@ -178,3 +200,39 @@ static struct platform_driver ehci_hcd_stm_driver = {
 		.name = "stm-ehci",
 	},
 };
+
+#ifdef CONFIG_PM
+static DEFINE_MUTEX(stm_ehci_usb_mutex); /* to serialize the operations.. */
+
+int stm_ehci_hcd_unregister(struct platform_device *dev)
+{
+	struct usb_hcd *hcd = platform_get_drvdata(dev);
+	int ret = 0;
+	if (!hcd)
+		return ret;
+
+	mutex_lock(&stm_ehci_usb_mutex);
+	ret = ehci_hcd_stm_remove(dev);
+	mutex_unlock(&stm_ehci_usb_mutex);
+	if (ret)
+		dgb_print("[STM][USB] Error on %s 0x%x\n",
+			  __FUNCTION__, dev);
+	return ret;
+
+}
+EXPORT_SYMBOL(stm_ehci_hcd_unregister);
+
+int stm_ehci_hcd_register(struct platform_device *dev)
+{
+	int ret = 0;
+
+	mutex_lock(&stm_ehci_usb_mutex);
+	ret = ehci_hcd_stm_probe(dev);
+	mutex_unlock(&stm_ehci_usb_mutex);
+	if (ret)
+		dgb_print("[STM][USB] Error on %s 0x%x\n",
+			  __FUNCTION__, dev);
+	return ret;
+}
+EXPORT_SYMBOL(stm_ehci_hcd_register);
+#endif

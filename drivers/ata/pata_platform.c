@@ -53,9 +53,8 @@ static void pata_platform_data_xfer(struct ata_device *adev,
 				    unsigned int buflen, int write_data)
 {
 	ata_data_xfer_noirq(adev, buf, buflen, write_data);
-	if (! write_data) {
-		__flush_wback_region(buf, buflen);
-	}
+	if (!write_data)
+		dma_cache_wback(buf, buflen);
 }
 
 static int ata_dummy_ret0(struct ata_port *ap)	{ return 0; }

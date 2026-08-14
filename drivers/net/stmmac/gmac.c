@@ -542,11 +542,11 @@ static void gmac_flow_ctrl(unsigned long ioaddr, unsigned int duplex,
 
 static void gmac_pmt(unsigned long ioaddr, unsigned long mode)
 {
-	unsigned int pmt = power_down;
+	unsigned int pmt = 0;
 
 	if (mode == WAKE_MAGIC) {
 		DBG(KERN_DEBUG "GMAC: WOL Magic frame\n");
-		pmt |= magic_pkt_en;
+		pmt |= power_down | magic_pkt_en;
 	} else if (mode == WAKE_UCAST) {
 		DBG(KERN_DEBUG "GMAC: WOL on global unicast\n");
 		pmt |= global_unicast;

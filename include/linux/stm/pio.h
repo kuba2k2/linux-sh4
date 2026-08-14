@@ -30,7 +30,7 @@
 #define STPIO_ALT_BIDIR		7	/* Alt bidir open drain (arch defn) */
 
 /* Constant numbers */
-#define STPIO_MAX_PORTS		20
+#define STPIO_MAX_PORTS		30
 #define STPIO_PINS_IN_PORT	8
 
 struct stpio_pin;
@@ -53,14 +53,15 @@ void stpio_set_pin(struct stpio_pin* pin, unsigned int value);
 unsigned int stpio_get_pin(struct stpio_pin* pin);
 
 /* Interrupt on external value change */
-void stpio_flagged_request_irq(struct stpio_pin *pin, int comp,
+int stpio_flagged_request_irq(struct stpio_pin *pin, int comp,
                        void (*handler)(struct stpio_pin *pin, void *dev),
                        void *dev, unsigned long irqflags);
-static inline void __deprecated stpio_request_irq(struct stpio_pin *pin, int comp,
+static inline int __deprecated stpio_request_irq(struct stpio_pin *pin,
+		       int comp,
                        void (*handler)(struct stpio_pin *pin, void *dev),
                        void *dev)
 {
-        stpio_flagged_request_irq (pin, comp, handler, dev, 0);
+	return stpio_flagged_request_irq(pin, comp, handler, dev, 0);
 }
 void stpio_free_irq(struct stpio_pin* pin);
 void stpio_enable_irq(struct stpio_pin* pin, int mode);

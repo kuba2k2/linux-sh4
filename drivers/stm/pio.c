@@ -65,6 +65,8 @@
 #include <asm/io.h>
 #include <asm/irq-ilc.h>
 
+#include "pio_i.h"
+
 /* Debug Macros */
 /* #define DEBUG */
 #undef DEBUG
@@ -90,12 +92,10 @@
 #define STPIO_STATUS_REQ_STPIO	1
 #define STPIO_STATUS_REQ_GPIO	2
 
-struct stpio_port;
-
 struct stpio_pin {
 	struct stpio_port *port;
 	unsigned int no;
-#ifdef CONFIG_PROC_FS
+#if defined(CONFIG_PROC_FS) || defined(CONFIG_PM)
 	int direction;
 #endif
 	const char *name;
@@ -121,8 +121,9 @@ struct stpio_port {
 	struct platform_device *pdev;
 	unsigned int irq_comp;
 	unsigned char flags;
-#define PORT_IRQ_ENABLED		0x1
-#define PORT_IRQ_DISABLED_ON_SUSPEND	0x2
+#define PORT_IRQ_REGISTERED		0x1
+#define PORT_IRQ_ENABLED		0x2
+#define PORT_IRQ_DISABLED_ON_SUSPEND	0x4
 };
 
 
@@ -204,9 +205,8 @@ unsigned int stpio_get_pin(struct stpio_pin *pin)
 }
 EXPORT_SYMBOL(stpio_get_pin);
 
-static void stpio_irq_chip_handler(unsigned int irq, struct irq_desc *desc)
+void stpio_irq_handler(const struct stpio_port *port)
 {
-	const struct stpio_port *port = get_irq_data(irq);
 	unsigned int portno = port - stpio_ports;
 	unsigned long in, mask, comp, active;
 	unsigned int pinno;
@@ -238,6 +238,7 @@ static void stpio_irq_chip_handler(unsigned int irq, struct irq_desc *desc)
 	       port->base + STPIO_PCOMP_OFFSET + STPIO_SET_OFFSET);
 
 	while ((pinno = ffs(active)) != 0) {
+		int irq;
 		struct irq_desc *desc;
 		struct stpio_pin *pin;
 		unsigned long pinmask;
@@ -307,6 +308,13 @@ static void stpio_irq_chip_handler(unsigned int irq, struct irq_desc *desc)
 	DPRINTK("exiting\n");
 }
 
+static void stpio_irq_chip_handler(unsigned int irq, struct irq_desc *desc)
+{
+	const struct stpio_port *port = get_irq_data(irq);
+
+	stpio_irq_handler(port);
+}
+
 /*
  * Currently gpio_to_irq and irq_to_gpio don't go through the gpiolib
  * layer. Hopefully this will change one day...
@@ -337,18 +345,22 @@ static irqreturn_t stpio_irq_wrapper(int irq, void *dev_id)
 }
 
 
-void stpio_flagged_request_irq(struct stpio_pin *pin, int comp,
+int stpio_flagged_request_irq(struct stpio_pin *pin, int comp,
 		       void (*handler)(struct stpio_pin *pin, void *dev),
 		       void *dev, unsigned long flags)
 {
-	int irq = pin_to_irq(pin);
+	int irq;
 	int ret;
 
 	DPRINTK("called\n");
 
+	if (!(pin->port->flags & PORT_IRQ_REGISTERED))
+		return -EINVAL;
+
 	/* stpio style interrupt handling doesn't allow sharing. */
 	BUG_ON(pin->func);
 
+	irq = pin_to_irq(pin);
 	pin->func = handler;
 	pin->dev = dev;
 
@@ -360,6 +372,8 @@ void stpio_flagged_request_irq(struct stpio_pin *pin, int comp,
 		disable_irq(irq);
 		pin->port->flags &= ~PORT_IRQ_ENABLED;
 	}
+
+	return 0;
 }
 EXPORT_SYMBOL(stpio_flagged_request_irq);
 
@@ -640,104 +654,111 @@ static struct irq_chip stpio_irq_chip = {
 	.set_type	= stpio_irq_chip_type,
 };
 
-static int stpio_init_port(struct platform_device *pdev, int early)
+int stpio_get_resources(struct platform_device *pdev,
+			unsigned long *start, unsigned long *size,
+			int *irq)
+{
+	struct resource *memory_res, *irq_res;
+
+	memory_res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (!memory_res)
+		return -EINVAL;
+	*start = memory_res->start;
+	*size = (memory_res->end - memory_res->start) + 1;
+
+	irq_res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
+	if (irq_res)
+		*irq = irq_res->start;
+	else
+		*irq = -1;
+
+	return 0;
+}
+
+struct stpio_port *stpio_init_port(int portno, unsigned long start,
+				   char *name)
 {
 	int result;
-	int portno = pdev->id;
 	struct stpio_port *port = &stpio_ports[portno];
-	struct resource *memory, *irq;
-	int size;
+	int pinno;
 
 	BUG_ON(portno >= STPIO_MAX_PORTS);
 
-	memory = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	irq = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	if (!memory || !irq) {
-		result = -EINVAL;
-		goto error_get_resources;
-	}
-	size = memory->end - memory->start + 1;
+	if (port->base)
+		goto already_init;
 
-	if (!early) {
-		port->pdev = pdev; /* link port to pdev */
-		if (!request_mem_region(memory->start, size, pdev->name)) {
-			result = -EBUSY;
-			goto error_request_mem_region;
-		}
+	port->base = ioremap(start, 0x100);
+	if (!port->base) {
+		result = -ENOMEM;
+		goto error_ioremap;
 	}
 
-	if (early || !port->base) {
-		int pinno;
-
-		port->base = ioremap(memory->start, size);
-		if (!port->base) {
-			result = -ENOMEM;
-			goto error_ioremap;
-		}
-
-		for (pinno = 0; pinno < STPIO_PINS_IN_PORT; pinno++) {
-			port->pins[pinno].no = pinno;
-			port->pins[pinno].port = port;
-		}
+	for (pinno = 0; pinno < STPIO_PINS_IN_PORT; pinno++) {
+		port->pins[pinno].no = pinno;
+		port->pins[pinno].port = port;
+	}
 
 #ifdef CONFIG_HAVE_GPIO_LIB
-		port->gpio_chip.label = pdev->dev.bus_id;
-		port->gpio_chip.direction_input = stpio_gpio_direction_input;
-		port->gpio_chip.get = stpio_gpio_get;
-		port->gpio_chip.direction_output = stpio_gpio_direction_output;
-		port->gpio_chip.set = stpio_gpio_set;
-		port->gpio_chip.dbg_show = NULL;
-		port->gpio_chip.base = portno * STPIO_PINS_IN_PORT;
-		port->gpio_chip.ngpio = STPIO_PINS_IN_PORT;
-		port->gpio_chip.can_sleep = 0;
-		result = gpiochip_add(&port->gpio_chip);
-		if (result != 0)
-			goto error_gpiochip_add;
+	port->gpio_chip.label = name;
+	port->gpio_chip.direction_input = stpio_gpio_direction_input;
+	port->gpio_chip.get = stpio_gpio_get;
+	port->gpio_chip.direction_output = stpio_gpio_direction_output;
+	port->gpio_chip.set = stpio_gpio_set;
+	port->gpio_chip.dbg_show = NULL;
+	port->gpio_chip.base = portno * STPIO_PINS_IN_PORT;
+	port->gpio_chip.ngpio = STPIO_PINS_IN_PORT;
+	port->gpio_chip.can_sleep = 0;
+	result = gpiochip_add(&port->gpio_chip);
+	if (result != 0)
+		goto error_gpiochip_add;
 #endif
-	}
 
-	if (!early) {
-		int irq;
-		struct stpio_pin *pin;
-		int i;
-
-		irq = pdev->resource[1].start;
-		if (irq == -1)
-			goto no_irq;
-
-		set_irq_chained_handler(irq, stpio_irq_chip_handler);
-		set_irq_data(irq, port);
-
-		irq = stpio_irq_base + (portno * STPIO_PINS_IN_PORT);
-		for (i = 0; i < STPIO_PINS_IN_PORT; i++) {
-			pin = &port->pins[i];
-			set_irq_chip_and_handler_name(irq,
-						      &stpio_irq_chip,
-						      handle_simple_irq,
-						      "STPIO");
-			set_irq_chip_data(irq, pin);
-			stpio_irq_chip_type(irq, IRQ_TYPE_LEVEL_HIGH);
-			irq++;
-			pin++;
-		}
-	}
-no_irq:
-
-	return 0;
+already_init:
+	return port;
 
 #ifdef CONFIG_HAVE_GPIO_LIB
 error_gpiochip_add:
 	iounmap(port->base);
 #endif
 error_ioremap:
-	if (!early)
-		release_mem_region(memory->start, size);
-error_request_mem_region:
-error_get_resources:
-	return result;
+	return ERR_PTR(result);
 }
 
+void stpio_init_irq(int portno)
+{
+	struct stpio_port *port = &stpio_ports[portno];
+	int irq;
+	int i;
 
+	irq = stpio_irq_base + (portno * STPIO_PINS_IN_PORT);
+	for (i = 0; i < STPIO_PINS_IN_PORT; i++) {
+		struct stpio_pin *pin;
+
+		pin = &port->pins[i];
+		set_irq_chip_and_handler_name(irq,
+					      &stpio_irq_chip,
+					      handle_simple_irq,
+					      "STPIO");
+		set_irq_chip_data(irq, pin);
+		stpio_irq_chip_type(irq, IRQ_TYPE_LEVEL_HIGH);
+		irq++;
+		pin++;
+	}
+
+	port->flags |= PORT_IRQ_REGISTERED;
+}
+
+int stpio_remove_port(struct stpio_port *port)
+{
+#ifdef CONFIG_HAVE_GPIO_LIB
+	if (gpiochip_remove(&port->gpio_chip) != 0)
+		return -EBUSY;
+#endif
+
+	iounmap(port->base);
+
+	return 0;
+}
 
 /* This is called early to allow board start up code to use PIO
  * (in particular console devices). */
@@ -745,54 +766,94 @@ void __init stpio_early_init(struct platform_device *pdev, int num, int irq)
 {
 	int i;
 
-	for (i = 0; i < num; i++)
-		stpio_init_port(pdev++, 1);
+	for (i = 0; i < num; i++, pdev++) {
+		unsigned long start, size;
+		int irq;
+
+		if (stpio_get_resources(pdev, &start, &size, &irq))
+			continue;
+
+		if (strcmp(pdev->name, "stpio10") == 0)
+			stpio10_early_init(pdev, start);
+		else
+			stpio_init_port(pdev->id, start, pdev->dev.bus_id);
+	}
 
 	stpio_irq_base = irq;
 }
 
 static int __devinit stpio_probe(struct platform_device *pdev)
 {
-	return stpio_init_port(pdev, 0);
+	unsigned long start, size;
+	int irq;
+	struct stpio_port *port;
+
+	if (stpio_get_resources(pdev, &start, &size, &irq))
+		return -EIO;
+
+	if (!request_mem_region(start, size, pdev->name))
+		return -EBUSY;
+
+	port = stpio_init_port(pdev->id, 0x100, pdev->dev.bus_id);
+	if (IS_ERR(port))
+		return PTR_ERR(port);
+
+	port->pdev = pdev;
+
+	if (irq >= 0) {
+		set_irq_chained_handler(irq, stpio_irq_chip_handler);
+		set_irq_data(irq, port);
+		stpio_init_irq(pdev->id);
+	}
+
+	return 0;
 }
 
 static int __devexit stpio_remove(struct platform_device *pdev)
 {
 	struct stpio_port *port = &stpio_ports[pdev->id];
-	struct resource *resource;
+	unsigned long start, size;
+	int irq;
 
 	BUG_ON(pdev->id >= STPIO_MAX_PORTS);
 
-#ifdef CONFIG_HAVE_GPIO_LIB
-	if (gpiochip_remove(&port->gpio_chip) != 0)
-		return -EBUSY;
-#endif
+	stpio_remove_port(port);
 
-	resource = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	BUG_ON(!resource);
-	free_irq(resource->start, port);
+	BUG_ON(stpio_get_resources(pdev, &start, &size, &irq) != 0);
 
-	iounmap(port->base);
-
-	resource = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	BUG_ON(!resource);
-	release_mem_region(resource->start,
-			resource->end - resource->start + 1);
+	if (irq >= 0)
+		free_irq(irq, port);
+	release_mem_region(start, size);
 
 	return 0;
 }
+
+static struct platform_driver stpio_driver = {
+	.driver	= {
+		.name	= "stpio",
+		.owner	= THIS_MODULE,
+	},
+	.probe		= stpio_probe,
+	.remove		= __devexit_p(stpio_remove),
+};
+
 
 #ifdef CONFIG_PM
 /*
  * Note on Power Management on Pio device
  * ======================================
- * The STPio is registered twice on different view:
- * 1. as platform_device to manage the wakeup capability on the Pio device
- * 2. as sysdev_device   to restore the pio direction after a resume
- *    from hibernation
+ * Every PM operation is managed at sysdev level to avoid any
+ * call to the deprecated suspend_late/resume_early functions.
+ * The stpio_sysdev_suspend sysdev function will do the right action
+ * based on the information the platform_driver has on the
+ * platform_device detect on the SOC
+ *
  */
-static int stpio_suspend_late(struct platform_device *pdev, pm_message_t state)
+static int stpio_suspend(struct device *dev, void *data)
 {
+	struct platform_device *pdev = (struct platform_device *)
+		container_of(dev, struct platform_device, dev);
+
 	int port = pdev->id;
 	int pin;
 	if (device_may_wakeup(&(pdev->dev))) {
@@ -813,10 +874,13 @@ static int stpio_suspend_late(struct platform_device *pdev, pm_message_t state)
 			}
 	return 0;
 }
-static int stpio_resume_early(struct platform_device *pdev)
+
+static int stpio_resume_from_suspend(struct device *dev, void *data)
 {
-	int port = pdev->id;
-	int pin;
+	struct platform_device *pdev = (struct platform_device *)
+		container_of(dev, struct platform_device, dev);
+	int port = pdev->id, pin;
+
 	if (device_may_wakeup(&(pdev->dev)))
 		return 0; /* no jobs !*/
 
@@ -833,6 +897,22 @@ static int stpio_resume_early(struct platform_device *pdev)
 
 	return 0;
 }
+
+static int stpio_resume_from_hibernation(struct device *dev, void *data)
+{
+	struct platform_device *pdev = (struct platform_device *)
+		container_of(dev, struct platform_device, dev);
+	int port = pdev->id, pin;
+
+	for (pin = 0; pin < STPIO_PINS_IN_PORT; ++pin) {
+		if (!stpio_ports[port].pins[pin].name) /* not used */
+			continue;
+		stpio_configure_pin(&stpio_ports[port].pins[pin],
+			stpio_ports[port].pins[pin].direction);
+	}
+	return 0;
+}
+
 
 int stpio_set_wakeup(struct stpio_pin *pin, int enabled)
 {
@@ -856,19 +936,30 @@ EXPORT_SYMBOL(stpio_set_wakeup);
 static int stpio_sysdev_suspend(struct sys_device *dev, pm_message_t state)
 {
 	static pm_message_t prev;
-	int i, j;
-	/* we manage _only_ the resume from hibernation */
-	if (state.event == PM_EVENT_ON		&&
-	    prev.event  == PM_EVENT_FREEZE)
-		for (i = 0; i < STPIO_MAX_PORTS; ++i)
-		for (j = 0; j < STPIO_PINS_IN_PORT; ++j) {
-			if (!stpio_ports[i].pins[j].name) /* not used */
-				continue;
-			stpio_configure_pin(&stpio_ports[i].pins[j],
-				stpio_ports[i].pins[j].direction);
+	int ret = 0;
+
+	switch (state.event) {
+	case PM_EVENT_ON:
+		switch (prev.event) {
+		case PM_EVENT_FREEZE:
+			ret = driver_for_each_device(&stpio_driver.driver, NULL,
+				NULL, stpio_resume_from_hibernation);
+		break;
+		case PM_EVENT_SUSPEND:
+			ret  = driver_for_each_device(&stpio_driver.driver,
+				NULL, NULL, stpio_resume_from_suspend);
+		break;
 		}
+	case PM_EVENT_FREEZE:
+	break;
+	case PM_EVENT_SUSPEND:
+		ret = driver_for_each_device(&stpio_driver.driver, NULL, NULL,
+			stpio_suspend);
+	break;
+	}
 	prev = state;
-	return 0;
+
+	return ret;
 }
 
 static int stpio_sysdev_resume(struct sys_device *dev)
@@ -898,21 +989,8 @@ static int __init stpio_sysdev_init(void)
 	return 0;
 }
 #else
-#define stpio_suspend_late	NULL
-#define stpio_resume_early	NULL
 #define stpio_sysdev_init()
 #endif
-
-static struct platform_driver stpio_driver = {
-	.driver	= {
-		.name	= "stpio",
-		.owner	= THIS_MODULE,
-	},
-	.probe		= stpio_probe,
-	.remove		= __devexit_p(stpio_remove),
-	.suspend_late = stpio_suspend_late,
-	.resume_early = stpio_resume_early,
-};
 
 static int __init stpio_init(void)
 {
@@ -926,7 +1004,7 @@ static int __init stpio_init(void)
 
 	return platform_driver_register(&stpio_driver);
 }
-subsys_initcall(stpio_init);
+postcore_initcall(stpio_init);
 
 MODULE_AUTHOR("Stuart Menefy <stuart.menefy@st.com>");
 MODULE_DESCRIPTION("STMicroelectronics PIO driver");

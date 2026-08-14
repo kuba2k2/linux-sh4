@@ -1048,7 +1048,7 @@ static int syscall_shhh_pre_handler(struct kprobe *p, struct pt_regs *regs)
 		/* Don't need to strncpy_from_user in this case */
 		snprintf(filename, KPTRACE_SMALL_BUF, (char *)regs->regs[4]);
 	} else if (strncpy_from_user(filename, (char *)regs->regs[4],
-				     KPTRACE_SMALL_BUF) != 0)
+				     KPTRACE_SMALL_BUF) < 0)
 		snprintf(filename, KPTRACE_SMALL_BUF,
 			 "<copy_from_user failed>");
 
@@ -1711,7 +1711,7 @@ static void init_syscall_logging(void)
 	INIT_SYSCALL_PROBE(sys_getegid16);
 	INIT_SYSCALL_PROBE(sys_acct);
 	INIT_SYSCALL_PROBE(sys_umount);
-	INIT_CUSTOM_SYSCALL_PROBE(sys_ioctl, syscall_iihh_pre_handler);
+	INIT_CUSTOM_SYSCALL_PROBE(sys_ioctl, syscall_ihhh_pre_handler);
 	INIT_SYSCALL_PROBE(sys_fcntl);
 	INIT_SYSCALL_PROBE(sys_setpgid);
 	INIT_SYSCALL_PROBE(sys_umask);

@@ -37,6 +37,7 @@
 /* Flash opcodes. */
 #define	OPCODE_WREN		6	/* Write enable */
 #define	OPCODE_RDSR		5	/* Read status register */
+#define	OPCODE_WRSR		1	/* Write status register */
 #define	OPCODE_READ		3	/* Read data bytes */
 #define	OPCODE_PP		2	/* Page program */
 #define	OPCODE_SE		0xd8	/* Sector erase */
@@ -104,6 +105,17 @@ static int read_sr(struct m25p *flash)
 	return val;
 }
 
+/*
+ * Write status register 1 byte
+ * Returns negative if error occurred.
+ */
+static int write_sr(struct m25p *flash, u8 val)
+{
+	flash->command[0] = OPCODE_WRSR;
+	flash->command[1] = val;
+
+	return spi_write(flash->spi, flash->command, 2);
+}
 
 /*
  * Set write enable latch with Write Enable command.
@@ -458,6 +470,13 @@ static int __devinit m25p_probe(struct spi_device *spi)
 	flash->spi = spi;
 	init_MUTEX(&flash->lock);
 	dev_set_drvdata(&spi->dev, flash);
+
+	/*
+	* Some serial flash devices tend to power up
+	* with the software protection bits set
+	*/
+	write_enable(flash);
+	write_sr(flash, 0);
 
 	if (data->name)
 		flash->mtd.name = data->name;

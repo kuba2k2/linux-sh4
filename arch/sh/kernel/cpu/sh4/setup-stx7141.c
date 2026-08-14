@@ -41,14 +41,24 @@ static struct {
 		{ 19,  5,  7 },	/* PIO1[3] */
 		{ -1,  8,  8 },	/* PIO1[4] */ /* As per Sti7141 S/W Arc doc v0.5.0==>pins4-7 for ecm Tuner*/
 		{ -1,  9,  9 },	/* PIO1[5] */
+#if defined(CONFIG_SH_ST_7141EUD)
+		{ 19, 10, 10 },	/* PIO1[6] */
+		{ 19, 11, 11 },	/* PIO1[7] */
+#else
 		{ -1, 10, 10 },	/* PIO1[6] */
 		{ -1, 11, 11 },	/* PIO1[7] */
+#endif		
 	}, {
 		{ 19, 12, 12 },	/* PIO2[0] */
 		{ 19, 13, 13 },	/* PIO2[1] */
 		{ 19, 14, 14 },	/* PIO2[2] */
+#if defined(CONFIG_SH_ST_7141EUD)
+		{ 19, 15, 15 },	/* PIO2[3] */ 
+		{ 19, 16, 16 },	/* PIO2[4] */ 
+#else
 		{ -1, 15, 15 },	/* PIO2[3] */ /* As per Sti7141 S/W Arc doc v0.5.0==>pins3-5 for STv0130 by ecm */
 		{ -1, 16, 16 },	/* PIO2[4] */ 
+#endif		
 		{ -1, 17, 17 },	/* PIO2[5] */
 		{ -1, 18, 18 },	/* PIO2[6] */ /* As per Sti7141 S/W Arc doc v0.5.0==>pins6-7 for SSC2 by ecm */
 		{ -1, 19, 19 },	/* PIO2[7] */
@@ -57,9 +67,15 @@ static struct {
 		{ 19, 21, 21 },	/* PIO3[1] */
 		{ 19, 22, 23 },	/* PIO3[2] */
 		{ 19, 24, 25 },	/* PIO3[3] */
+#if defined(CONFIG_SH_ST_7141EUD)	
+		{ -1, 26, 27 },	/* PIO3[4] */ /*IFE SDI/SDO/SCl  used by eCM*/
+		{ -1, 28, 29 },	/* PIO3[5] */
+		{ -1, 30, 31 },	/* PIO3[6] */
+#else
 		{ 19, 26, 27 },	/* PIO3[4] */
 		{ 19, 28, 29 },	/* PIO3[5] */
 		{ 19, 30, 31 },	/* PIO3[6] */
+#endif		
 		{ 20,  0,  0 },	/* PIO3[7] */
 	}, {
 		{ 20,  1,  2 },	/* PIO4[0] */
@@ -110,8 +126,13 @@ static struct {
 		{ -1, 21, 22 },	/* PIO9[0] */
 		{ -1, 23, 24 },	/* PIO9[1] */
 		{ -1, 25, 26 },	/* PIO9[2] */
+#if defined(CONFIG_SH_ST_CUSTOM001035)
+		{ 35, 27, 28 },	/* PIO9[3] */
+		{ 35, 29, 30 },	/* PIO9[4] */
+#else
 		{ -1, 27, 28 },	/* PIO9[3] */
 		{ -1, 29, 30 },	/* PIO9[4] */
+#endif
 		{ -1,  0,  1 },	/* PIO9[5] */
 		{ -1,  2,  3 },	/* PIO9[6] */
 		{ -1,  4,  5 },	/* PIO9[7] */
@@ -122,10 +143,16 @@ static struct {
 		{ 46, 10, 11 },	/* PIO10[2] */
 		{ 46, 12, 13 },	/* PIO10[3] */
 #else
+#if defined(CONFIG_SH_ST_7141EUD)	
+		{ 46,  6,  7 },	/* PIO10[0] */
+		{ 46,  8,  9 },	/* PIO10[1] */
+#else
 		{ -1,  6,  7 },	/* PIO10[0] */
 		{ -1,  8,  9 },	/* PIO10[1] */
+#endif
 		{ -1, 10, 11 },	/* PIO10[2] */
 		{ -1, 12, 13 },	/* PIO10[3] */
+		
 #endif
 		{ -1, 14, 15 },	/* PIO10[4] */
 		{ -1, 16, 17 },	/* PIO10[5] */
@@ -255,16 +282,19 @@ void __init stx7141_configure_usb(int port)
 
 	if (first) {
 		if (cpu_data->cut_major < 2) {
+#if 0
 			/* ENABLE_USB48_CLK: Enable 48 MHz clock */
 			sc = sysconf_claim(SYS_CFG, 4, 5, 5, "USB");
 			sysconf_write(sc, 1);
+#endif
 		} else {
+#if 0
 			/* Enable 48 MHz clock */
 			sc = sysconf_claim(SYS_CFG, 4, 4, 5, "USB");
 			sysconf_write(sc, 3);
 			sc = sysconf_claim(SYS_CFG, 4, 10, 10, "USB");
 			sysconf_write(sc, 1);
-
+#endif
 			/* Set overcurrent polarities */
 			sc = sysconf_claim(SYS_CFG, 4, 6, 7, "USB");
 			sysconf_write(sc, 2);
@@ -479,8 +509,19 @@ static struct platform_device sata_device =
 
 void __init stx7141_configure_sata(void)
 {
-	struct sysconf_field *sc;
 	if (cpu_data->cut_major >= 2) {
+		struct stm_sata_miphy miphy = {
+			.out = sysconf_claim(SYS_CFG, 33, 0, 5, "SATA"),
+			.tms = (1 << 5),
+			.trstn = (1 << 4),
+			.tdi_high = (1 << 1),
+			.tdi_low = (0 << 1),
+			.tck_high = (1 << 0),
+			.tck_low = (0 << 0),
+			.in_tdo = sysconf_claim(SYS_STA, 0, 1, 1, "SATA"),
+		};
+		struct sysconf_field *sc;
+
 		/* enable reset  */
 		sc = sysconf_claim(SYS_CFG, 4, 9, 9, "SATA");
 		sysconf_write(sc, 1);
@@ -491,7 +532,7 @@ void __init stx7141_configure_sata(void)
 		sc = sysconf_claim(SYS_CFG, 33, 6, 6, "SATA");
 		sysconf_write(sc, 0);
 
-		stm_sata_miphy_init();
+		stm_sata_miphy_init(&miphy, 0);
 	}
 
 	platform_device_register(&sata_device);
@@ -646,10 +687,14 @@ void stx7141_configure_ethernet(int port, int reverse_mii, int mode,
 		{ { {  8, 4, 1 }, { 12, 0, 1 } }, STPIO_OUT },	/* TXD[1] */
 		{ { {  8, 5, 1 }, { 12, 1, 1 } }, STPIO_OUT },	/* TXD[2] */
 		{ { {  8, 6, 1 }, { 12, 2, 1 } }, STPIO_OUT },	/* TXD[3] */
-		{ { {  8, 7, 1 }, { 12, 3, 1 } }, STPIO_OUT },	/* TXD[4] */
+/* STSDK - FAE/STAPIREF_COMPAT - Add CUSTOM001034/CUSTOM001035 support */
+#if (defined(CONFIG_SH_ST_CUSTOM001034)||defined(CONFIG_SH_ST_CUSTOM001035))
+#else
+		{ { {  8, 7, 1 }, { 12, 3, 1 } }, STPIO_OUT },  /* TXD[4] */
 		{ { {  9, 0, 1 }, { 12, 4, 1 } }, STPIO_OUT },	/* TXD[5] */
 		{ { {  9, 1, 1 }, { 12, 5, 1 } }, STPIO_OUT },	/* TXD[6] */
 		{ { {  9, 2, 1 }, { 12, 6, 1 } }, STPIO_OUT },	/* TXD[7] */
+#endif
 		{ { {  9, 3, 1 }, { 12, 7, 1 } }, STPIO_IN  },	/* RXCLK */
 		{ { {  9, 4, 1 }, { 13, 0, 1 } }, STPIO_IN  },	/* RXDV */
 		{ { {  9, 5, 1 }, { 13, 1, 1 } }, STPIO_IN  },	/* RX_ER */
@@ -657,10 +702,14 @@ void stx7141_configure_ethernet(int port, int reverse_mii, int mode,
 		{ { {  9, 7, 1 }, { 13, 3, 1 } }, STPIO_IN  },	/* RXD[1] */
 		{ { { 10, 0, 1 }, { 13, 4, 1 } }, STPIO_IN  },	/* RXD[2] */
 		{ { { 10, 1, 1 }, { 13, 5, 1 } }, STPIO_IN  },	/* RXD[3] */
+/* STSDK - FAE/STAPIREF_COMPAT - Add CUSTOM001034/CUSTOM001035 support */
+#if (defined(CONFIG_SH_ST_CUSTOM001034)||defined(CONFIG_SH_ST_CUSTOM001035))
+#else
 		{ { { 10, 2, 1 }, { 13, 6, 1 } }, STPIO_IN  },	/* RXD[4] */
 		{ { { 10, 3, 1 }, { 13, 7, 1 } }, STPIO_IN  },	/* RXD[5] */
 		{ { { 10, 4, 1 }, { 14, 0, 1 } }, STPIO_IN  },	/* RXD[6] */
 		{ { { 10, 5, 1 }, { 14, 1, 1 } }, STPIO_IN  },	/* RXD[7] */
+#endif
 		{ { { 10, 6, 1 }, { 14, 2, 1 } }, STPIO_IN  },	/* CRS */
 		{ { { 10, 7, 1 }, { 14, 3, 1 } }, STPIO_IN  },	/* COL */
 		{ { { 11, 0, 1 }, { 14, 4, 1 } }, STPIO_OUT },	/* MDC */
@@ -689,10 +738,20 @@ void stx7141_configure_ethernet(int port, int reverse_mii, int mode,
 	/* GMII clock configuration */
 	if (port == 0) {
 		sc = sysconf_claim(SYS_CFG, 7, 13, 13, "stmmac");
+/* STSDK - FAE/STAPIREF_COMPAT - Add CUSTOM001034/CUSTOM001035 support */
+#if (defined(CONFIG_SH_ST_CUSTOM001034)||defined(CONFIG_SH_ST_CUSTOM001035))
+		sysconf_write(sc, 0);
+#else
 		sysconf_write(sc, 1);
+#endif
 	} else if (port == 1) {
 		sc = sysconf_claim(SYS_CFG, 7, 15, 15, "stmmac");
+/* STSDK - FAE/STAPIREF_COMPAT - Add CUSTOM001034/CUSTOM001035 support */
+#if (defined(CONFIG_SH_ST_CUSTOM001034)||defined(CONFIG_SH_ST_CUSTOM001035))
+		sysconf_write(sc, 0);
+#else
 		sysconf_write(sc, 1);
+#endif
 	}
 
 	/* enmii: Interface type (rev MII/MII) */
@@ -990,6 +1049,7 @@ void __init stx7141_configure_asc(const int *ascs, int num_ascs, int console)
 			uart_data->pios[3].pio_port = pio_port;
 			uart_data->pios[3].pio_pin = 3;
 		}
+
 		pdev->id = i;
 		((struct stasc_uart_data *)(pdev->dev.platform_data))->flags =
 			flags;
@@ -1067,8 +1127,11 @@ void __init stx7141_configure_lirc(lirc_scd_t *scd)
 	lirc_private_info.scd_info = scd;
 	stx7141_pio_sysconf(5, 2, 1, "lirc");
 	stx7141_pio_sysconf(3, 7, 1, "lirc");
+#ifndef CONFIG_SH_ST_7141EUD
+	/* required to reset the PHY for the 7141EUD */
 	stx7141_pio_sysconf(5, 3, 1, "lirc");
 	stx7141_pio_sysconf(5, 4, 1, "lirc");
+#endif
 	platform_device_register(&lirc_device);
 }
 
@@ -1217,8 +1280,12 @@ static struct platform_device stpio_devices[] = {
 	STPIO_DEVICE(7, 0xfd026000, ILC_IRQ(55)),
 
 	STPIO_DEVICE(8, 0xfe010000, ILC_IRQ(59)),
+#if defined(CONFIG_SH_ST_CUSTOM001035)
+    STPIO_DEVICE(9, 0xfe011000, ILC_IRQ(60)),
+#else
 	/*STPIO_DEVICE(9, 0xfe011000, ILC_IRQ(60)),*/
-#if (defined(CONFIG_SH_ST_MB628)||defined(CONFIG_SH_ST_CUSTOM001035))
+#endif
+#if (defined(CONFIG_SH_ST_MB628)||defined(CONFIG_SH_ST_CUSTOM001035)||defined(CONFIG_SH_ST_7141EUD))
 	STPIO_DEVICE(10, 0xfe012000, ILC_IRQ(61)),
 #else
 	/*STPIO_DEVICE(10, 0xfe012000, ILC_IRQ(61)),*/
@@ -1357,6 +1424,10 @@ subsys_initcall(stx7141_subsys_setup);
 
 static struct platform_device emi = STEMI();
 
+static struct platform_device stx7141_lpc =
+	STLPC_DEVICE(0xfd008000, ILC_IRQ(83), IRQ_TYPE_EDGE_FALLING, 0,
+			1, "CLKB_LPC");
+
 static struct platform_device *stx7141_devices[] __initdata = {
 	&stx7141_fdma_devices[0],
 	&stx7141_fdma_devices[1],
@@ -1369,6 +1440,7 @@ static struct platform_device *stx7141_devices[] __initdata = {
 	&stx7141_temp_devices[1],
 	&stx7141_temp_devices[2],
 	&emi,
+	&stx7141_lpc,
 };
 
 #include "./platform-pm-stx7141.c"
@@ -1390,26 +1462,14 @@ enum {
 
 	/* interrupt sources */
 	IRL0, IRL1, IRL2, IRL3, /* only IRLM mode described here */
-	TMU0, TMU1, TMU2_TUNI, TMU2_TICPI,
-	WDT,
-	HUDI,
-
-	/* interrupt groups */
-	TMU2, RTC,
+	TMU0, TMU1, TMU2, WDT, HUDI,
 };
 
 static struct intc_vect vectors[] = {
 	INTC_VECT(TMU0, 0x400), INTC_VECT(TMU1, 0x420),
-	INTC_VECT(TMU2_TUNI, 0x440), INTC_VECT(TMU2_TICPI, 0x460),
+	INTC_VECT(TMU2, 0x440), INTC_VECT(TMU2, 0x460),
 	INTC_VECT(WDT, 0x560),
 	INTC_VECT(HUDI, 0x600),
-};
-
-static struct intc_group groups[] = {
-	INTC_GROUP(TMU2, TMU2_TUNI, TMU2_TICPI),
-};
-
-static struct intc_prio priorities[] = {
 };
 
 static struct intc_prio_reg prio_registers[] = {
@@ -1420,8 +1480,8 @@ static struct intc_prio_reg prio_registers[] = {
 	{ 0xffd00010, 0, 16, 4, /* IPRD */     { IRL0, IRL1,  IRL2, IRL3 } },
 };
 
-static DECLARE_INTC_DESC(intc_desc, "stx7111", vectors, groups,
-			 priorities, NULL, prio_registers, NULL);
+static DECLARE_INTC_DESC(intc_desc, "stx7141", vectors, NULL,
+			 NULL, prio_registers, NULL);
 
 void __init plat_irq_setup(void)
 {

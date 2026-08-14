@@ -18,6 +18,11 @@ config STM_PIO
 	  Driver for the PIO pins on STMicroelectronics ST40 and ST200
 	  based parts.
 
+config STM_PIO10
+	bool
+	depends on STM_PIO
+	default n
+
 config STM_DMA
 	bool "STMicroelectronics DMA API"
 	select SH_DMA_API
@@ -147,6 +152,20 @@ config STM_RNG
 
           This option can be used in conjunction with the /dev/hw_random
           driver found in the char drivers menu.
+
+config STM_LPC
+	depends on STM_DRIVERS
+	bool "STM Low Power Controller"
+	default n
+	---help---
+	  This option adds support for the hardware low power controller.
+
+config STM_LPC_DEBUG
+	depends on STM_LPC
+	bool "STM Low Power Controller debug"
+	default n
+	---help---
+	  Enable this option to print out information about the LPC
 
 config PMS
 	bool "Power Management Scheme"

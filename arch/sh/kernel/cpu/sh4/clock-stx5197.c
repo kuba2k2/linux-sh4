@@ -1,232 +1,350 @@
-/*
- * Copyright (C) 2008 STMicroelectronics Limited
+/******************************************************************************
  *
+ * File name   : clock-stx5197.c
+ * Description : Low Level API - 5197 specific implementation
+ *
+ * COPYRIGHT (C) 2009 STMicroelectronics - All Rights Reserved
  * May be copied or modified under the terms of the GNU General Public
  * License.  See linux/COPYING for more information.
  *
- * Code to handle the clockgen hardware on the STx5197.
- */
+ *****************************************************************************/
 
-#include <linux/init.h>
-#include <linux/kernel.h>
-#include <linux/stm/sysconf.h>
-#include <linux/errno.h>
-#include <linux/io.h>
-#include <linux/pm.h>
+/* ----- Modification history (most recent first)----
+24/jul/09 francesco.virlinzi@st.com
+	  Redesigned all the implementation
+09/jul/09 fabrice.charpentier@st.com
+	  Revisited for LLA & Linux compliancy.
+*/
+
+/* Includes --------------------------------------------------------------- */
+
+#include <linux/clk.h>
 #include <linux/delay.h>
-#include <asm/clock.h>
-#include <asm/freq.h>
+#include <linux/io.h>
+#include <linux/stm/clk.h>
+#include "clock-stx5197.h"
+#include "clock-regs-stx5197.h"
 
-#include "./soc-stx5197.h"
+#include "clock-oslayer.h"
+#include "clock-common.h"
 
-#ifdef CONFIG_CLK_LOW_LEVEL_DEBUG
-#include <linux/stm/pio.h>
-#define KERN_NULL
-#define dbg_print(fmt, args...)		\
-		printk(KERN_NULL "%s: " fmt, __FUNCTION__ , ## args)
-#else
-#define dbg_print(fmt, args...)
-#endif
+#define CRYSTAL  30000000
 
-static void __iomem *ss_base;
+/* Private Function prototypes -------------------------------------------- */
+static void sys_service_lock(int lock_enable);
 
-/* External XTAL ----------------------------------------------------------- */
+static int clkgen_xtal_init(clk_t *clk);
 
-static void xtal_init(struct clk *clk)
-{
-	clk->rate = XTAL;
-}
+static int clkgen_pll_init(clk_t *clk);
+static int clkgen_pll_set_rate(clk_t *clk, unsigned long rate);
+static int clkgen_pll_recalc(clk_t *clk);
+static int clkgen_pll_enable(clk_t *clk);
+static int clkgen_pll_enable(clk_t *clk);
+static int clkgen_pll_disable(clk_t *clk);
+static int clkgen_pll_observe(clk_t *clk, unsigned long *divd);
 
-static struct clk_ops xtal_ops = {
-	.init		= xtal_init,
-};
+static int clkgen_fs_set_rate(clk_t *clk, unsigned long rate);
+static int clkgen_fs_enable(clk_t *clk);
+static int clkgen_fs_disable(clk_t *clk);
+static int clkgen_fs_observe(clk_t *clk, unsigned long *freq);
+static int clkgen_fs_init(clk_t *clk);
+static int clkgen_fs_recalc(clk_t *clk);
 
-static struct clk xtal_osc = {
-	.name		= "xtal",
-	.flags		= CLK_ALWAYS_ENABLED | CLK_RATE_PROPAGATES,
-	.ops		= &xtal_ops,
-	.id		= CLK_XTAL_ID,
-};
+/*---------------------------------------------------------------------*/
 
-/* PLLs -------------------------------------------------------------------- */
-static unsigned long pll_freq(unsigned long input, int id)
-{
-	unsigned long config0, config1;
-	unsigned long freq, ndiv, pdiv, mdiv;
-	int pll_num = id - CLK_PLLA_ID;
+#define FRAC(whole, half)	((whole << 1) | (half ? 1 : 0))
 
-	config0 = readl(ss_base + CLK_PLL_CONFIG0(pll_num));
-	config1 = readl(ss_base + CLK_PLL_CONFIG1(pll_num));
-
-	if (config1 & CLK_PLL_CONFIG1_POFF)
-		return 0;
-
-	mdiv = (config0 >> 0) & 0xff;
-	ndiv = (config0 >> 8) & 0xff;
-	pdiv = (config1 >> 0) & 0x7;
-
-	freq = (((2 * (input / 1000) * ndiv) / mdiv) /
-		(1 << pdiv)) * 1000;
-
-	return freq;
-}
-
-static void pll_clk_recalc(struct clk *clk)
-{
-	clk->rate = pll_freq(clk->parent->rate, clk->id);
-}
-
-static struct clk_ops pll_clk_ops = {
-	.recalc		= pll_clk_recalc,
-};
-
-static struct clk pllclks[2] = {
-{
-	.name		= "PLLA",
-	.parent		= &xtal_osc,
-	.flags		= CLK_ALWAYS_ENABLED | CLK_RATE_PROPAGATES,
-	.ops		= &pll_clk_ops,
-	.id		= CLK_PLLA_ID,
-},
-{
-	.name		= "PLLB",
-	.parent		= &xtal_osc,
-	.flags		= CLK_ALWAYS_ENABLED | CLK_RATE_PROPAGATES,
-	.ops		= &pll_clk_ops,
-	.id		= CLK_PLLB_ID,
-}};
-
-/* Divided PLL clocks ------------------------------------------------------ */
-
-/*
- * The divider is implemented as a variable length shift register
- * preloaded with a bit sequence, which is clocked by the input clock,
- * plus some additional combinatorial logic. Rather than try and work
- * out what this represents, we simply use a look up table with the
- * recommended values.
- *
- * Table bits:
- * 25     half_not_odd
- * 24     even
- * 23:20  depth[3:0]
- * 19: 0 clkdiv_seq[19:0]
- */
-
-#define FRAC(whole, half) .ratio2 = (((whole)*2) + (half ? 1 : 0))
-#define DIVIDER(depth, seq, hno, even)	\
+#define DIVIDER(depth, seq, hno, even)				\
 	((hno << 25) | (even << 24) | (depth << 20) | (seq << 0))
 
-#define COMBINE_DIVIDER(depth, seq, hno, even)		\
-	.value = DIVIDER(depth, seq, hno, even),	\
-	.cfg_0 = (seq & 0xffff),			\
-	.cfg_1 = (seq >> 16),				\
-	.cfg_2 = (depth | (even << 5) | (hno << 6) )
+#define COMBINE_DIVIDER(depth, seq, hno, even)			\
+	.value = DIVIDER(depth, seq, hno, even),		\
+	.cfg_0 = (seq & 0xffff),				\
+	.cfg_1 = (seq >> 16),					\
+	.cfg_2 = (depth | (even << 5) | (hno << 6))
 
 static const struct {
-	unsigned long ratio2, value;
+	unsigned long ratio, value;
 	unsigned short cfg_0;
 	unsigned char cfg_1, cfg_2;
 } divide_table[] = {
-	{ FRAC(2 , 0), COMBINE_DIVIDER(0x01, 0x00AAA, 0x1, 0x1) },
-	{ FRAC(2 , 5), COMBINE_DIVIDER(0x04, 0x05AD6, 0x1, 0x0) },
-	{ FRAC(3 , 0), COMBINE_DIVIDER(0x01, 0x00DB6, 0x0, 0x0) },
-	{ FRAC(3 , 5), COMBINE_DIVIDER(0x03, 0x0366C, 0x1, 0x0) },
-	{ FRAC(4 , 0), COMBINE_DIVIDER(0x05, 0x0CCCC, 0x1, 0x1) },
-	{ FRAC(4 , 5), COMBINE_DIVIDER(0x07, 0x3399C, 0x1, 0x0) },
-	{ FRAC(5 , 0), COMBINE_DIVIDER(0x04, 0x0739C, 0x0, 0x0) },
-	{ FRAC(5 , 5), COMBINE_DIVIDER(0x00, 0x0071C, 0x1, 0x0) },
-	{ FRAC(6 , 0), COMBINE_DIVIDER(0x01, 0x00E38, 0x1, 0x1) },
-	{ FRAC(6 , 5), COMBINE_DIVIDER(0x02, 0x01C78, 0x1, 0x0) },
-	{ FRAC(7 , 0), COMBINE_DIVIDER(0x03, 0x03C78, 0x0, 0x0) },
-	{ FRAC(7 , 5), COMBINE_DIVIDER(0x04, 0x07878, 0x1, 0x0) },
-	{ FRAC(8 , 0), COMBINE_DIVIDER(0x05, 0x0F0F0, 0x1, 0x1) },
-	{ FRAC(8 , 5), COMBINE_DIVIDER(0x06, 0x1E1F0, 0x1, 0x0) },
-	{ FRAC(9 , 0), COMBINE_DIVIDER(0x07, 0x3E1F0, 0x0, 0x0) },
-	{ FRAC(9 , 5), COMBINE_DIVIDER(0x08, 0x7C1F0, 0x1, 0x0) },
-	{ FRAC(10, 0), COMBINE_DIVIDER(0x09, 0xF83E0, 0x1, 0x1) },
-	{ FRAC(11, 0), COMBINE_DIVIDER(0x00, 0x007E0, 0x0, 0x0) },
-	{ FRAC(12, 0), COMBINE_DIVIDER(0x01, 0x00FC0, 0x1, 0x1) },
-	{ FRAC(13, 0), COMBINE_DIVIDER(0x02, 0x01FC0, 0x0, 0x0) },
-	{ FRAC(14, 0), COMBINE_DIVIDER(0x03, 0x03F80, 0x1, 0x1) },
-	{ FRAC(15, 0), COMBINE_DIVIDER(0x04, 0x07F80, 0x0, 0x0) },
-	{ FRAC(16, 0), COMBINE_DIVIDER(0x05, 0x0FF00, 0x1, 0x1) },
-	{ FRAC(17, 0), COMBINE_DIVIDER(0x06, 0x1FF00, 0x0, 0x0) },
-	{ FRAC(18, 0), COMBINE_DIVIDER(0x07, 0x3FE00, 0x1, 0x1) },
-	{ FRAC(19, 0), COMBINE_DIVIDER(0x08, 0x7FE00, 0x0, 0x0) },
-	{ FRAC(20, 0), COMBINE_DIVIDER(0x09, 0xFFC00, 0x1, 0x1) },
-#if 0
-FMV: Commented because currently in the clk API there is no
- way to ask for 'Semi-synchronous operation'
-	/* Semi-synchronous operation */
-	{ FRAC(2, 0), COMBINE_DIVIDER(0x01, 0x00555, 0x1, 0x1) },
-	{ FRAC(4, 0), COMBINE_DIVIDER(0x05, 0x03333, 0x1, 0x1) },
-	{ FRAC(6, 0), COMBINE_DIVIDER(0x01, 0x001C7, 0x1, 0x1) },
-#endif
+	{
+	FRAC(2, 0), COMBINE_DIVIDER(0x01, 0x00AAA, 0x1, 0x1)}, {
+	FRAC(2, 5), COMBINE_DIVIDER(0x04, 0x05AD6, 0x1, 0x0)}, {
+	FRAC(3, 0), COMBINE_DIVIDER(0x01, 0x00DB6, 0x0, 0x0)}, {
+	FRAC(3, 5), COMBINE_DIVIDER(0x03, 0x0366C, 0x1, 0x0)}, {
+	FRAC(4, 0), COMBINE_DIVIDER(0x05, 0x0CCCC, 0x1, 0x1)}, {
+	FRAC(4, 5), COMBINE_DIVIDER(0x07, 0x3399C, 0x1, 0x0)}, {
+	FRAC(5, 0), COMBINE_DIVIDER(0x04, 0x0739C, 0x0, 0x0)}, {
+	FRAC(5, 5), COMBINE_DIVIDER(0x00, 0x0071C, 0x1, 0x0)}, {
+	FRAC(6, 0), COMBINE_DIVIDER(0x01, 0x00E38, 0x1, 0x1)}, {
+	FRAC(6, 5), COMBINE_DIVIDER(0x02, 0x01C78, 0x1, 0x0)}, {
+	FRAC(7, 0), COMBINE_DIVIDER(0x03, 0x03C78, 0x0, 0x0)}, {
+	FRAC(7, 5), COMBINE_DIVIDER(0x04, 0x07878, 0x1, 0x0)}, {
+	FRAC(8, 0), COMBINE_DIVIDER(0x05, 0x0F0F0, 0x1, 0x1)}, {
+	FRAC(8, 5), COMBINE_DIVIDER(0x06, 0x1E1F0, 0x1, 0x0)}, {
+	FRAC(9, 0), COMBINE_DIVIDER(0x07, 0x3E1F0, 0x0, 0x0)}, {
+	FRAC(9, 5), COMBINE_DIVIDER(0x08, 0x7C1F0, 0x1, 0x0)}, {
+	FRAC(10, 0), COMBINE_DIVIDER(0x09, 0xF83E0, 0x1, 0x1)}, {
+	FRAC(11, 0), COMBINE_DIVIDER(0x00, 0x007E0, 0x0, 0x0)}, {
+	FRAC(12, 0), COMBINE_DIVIDER(0x01, 0x00FC0, 0x1, 0x1)}, {
+	FRAC(13, 0), COMBINE_DIVIDER(0x02, 0x01FC0, 0x0, 0x0)}, {
+	FRAC(14, 0), COMBINE_DIVIDER(0x03, 0x03F80, 0x1, 0x1)}, {
+	FRAC(15, 0), COMBINE_DIVIDER(0x04, 0x07F80, 0x0, 0x0)}, {
+	FRAC(16, 0), COMBINE_DIVIDER(0x05, 0x0FF00, 0x1, 0x1)}, {
+	FRAC(17, 0), COMBINE_DIVIDER(0x06, 0x1FF00, 0x0, 0x0)}, {
+	FRAC(18, 0), COMBINE_DIVIDER(0x07, 0x3FE00, 0x1, 0x1)}, {
+	FRAC(19, 0), COMBINE_DIVIDER(0x08, 0x7FE00, 0x0, 0x0)}, {
+	FRAC(20, 0), COMBINE_DIVIDER(0x09, 0xFFC00, 0x1, 0x1)}
 };
 
-static unsigned long divider_freq(unsigned long input, int div_num)
+/* Possible operations registration.
+   Operations are usually grouped by clockgens due to specific HW implementation
+
+   Name, Desc, Init, SetParent, Setrate, recalc, enable, disable, observe, Measu
+
+   where
+     Name: MUST be the same one declared with REGISTER_CLK (ops field).
+     Desc: Clock group short description. Ex: "clockgen A", "USB", "LMI"
+     Init: Clock init function (read HW to identify parent & compute rate).
+     SetParent: Parent/src setup function.
+     Setrate: Clock frequency setup function.
+     enable: Clock enable function.
+     disable: Clock disable function.
+     observe: Clock observation function.
+     recalc: Clock frequency recompute function. Called when parent clock change
+     Measure: Clock measure function (when HW available).
+
+   Note: If no capability, put NULL instead of function name.
+   Note: All functions should return 'clk_err_t'. */
+
+REGISTER_OPS(Top,
+	"Top clocks",
+	clkgen_xtal_init,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,	/* No measure function */
+	NULL
+);
+REGISTER_OPS(PLL,
+	"PLL",
+	clkgen_pll_init,
+	NULL,
+	clkgen_pll_set_rate,
+	clkgen_pll_recalc,
+	clkgen_pll_enable,
+	clkgen_pll_disable,
+	clkgen_pll_observe,
+	NULL,
+	NULL
+);
+
+REGISTER_OPS(FS,
+	"FS",
+	clkgen_fs_init,
+	NULL,
+	clkgen_fs_set_rate,
+	clkgen_fs_recalc,
+	clkgen_fs_enable,
+	clkgen_fs_disable,
+	clkgen_fs_observe,
+	NULL,
+	NULL
+);
+
+/* Clocks identifier list */
+
+/* Physical clocks description */
+clk_t clk_clocks[] = {
+/*	    clkID	       Ops	 Nominalrate   Flags */
+REGISTER_CLK(OSC_REF, &Top, CRYSTAL,
+		CLK_RATE_PROPAGATES | CLK_ALWAYS_ENABLED),
+
+/* PLLs */
+REGISTER_CLK(PLLA,	&PLL, 700000000, CLK_RATE_PROPAGATES),
+REGISTER_CLK(PLLB,	&PLL, 800000000, CLK_RATE_PROPAGATES),
+/* PLL child */
+REGISTER_CLK(PLL_CPU,	&PLL, 800000000, 0),
+REGISTER_CLK(PLL_LMI,	&PLL, 200000000, 0),
+REGISTER_CLK(PLL_BIT,	&PLL, 200000000, 0),
+REGISTER_CLK(PLL_SYS,	&PLL, 133000000, CLK_RATE_PROPAGATES |
+					CLK_ALWAYS_ENABLED),
+REGISTER_CLK(PLL_FDMA,	&PLL, 350000000, CLK_RATE_PROPAGATES),
+REGISTER_CLK(PLL_DDR,	&PLL, 0, 0),
+REGISTER_CLK(PLL_AV,	&PLL, 100000000, 0),
+REGISTER_CLK(PLL_SPARE, &PLL, 50000000, 0),
+REGISTER_CLK(PLL_ETH,	&PLL, 100000000, 0),
+REGISTER_CLK(PLL_ST40_ICK, &PLL, 350000000, CLK_RATE_PROPAGATES |
+					CLK_ALWAYS_ENABLED),
+REGISTER_CLK(PLL_ST40_PCK, &PLL, 133000000, CLK_RATE_PROPAGATES |
+					CLK_ALWAYS_ENABLED),
+/* FS A */
+REGISTER_CLK(FSA_SPARE,	&FS, 36000000, 0),
+REGISTER_CLK(FSA_PCM,	&FS, 72000000, 0),
+REGISTER_CLK(FSA_SPDIF,	&FS, 36000000, 0),
+REGISTER_CLK(FSA_DSS,	&FS, 13800000, 0),
+/* FS B */
+REGISTER_CLK(FSB_PIX,	&FS, 13800000, 0),
+REGISTER_CLK(FSB_FDMA_FS, &FS, 13800000, 0),
+REGISTER_CLK(FSB_AUX,	&FS, 27000000, 0),
+REGISTER_CLK(FSB_USB,	&FS, 48000000, 0),
+};
+
+GENERIC_LINUX_CLKS(clk_clocks[PLL_ST40_ICK],	/* sh4_clk parent    */
+		   clk_clocks[PLL_ST40_PCK],	/* module_clk parent */
+		   clk_clocks[PLL_SYS]);	/* comms_clk parent  */
+
+/*
+ * The Linux clk_init function
+ */
+int __init clk_init(void)
 {
-	int offset;
-	unsigned long config0, config1, config2;
-	unsigned long seq, depth, hno, even;
-	unsigned long combined;
 	int i;
 
-	switch (div_num) {
-	case 0:
-		offset = CLKDIV0_CONFIG0;
-		break;
-	case 1 ... 4:
-		offset = CLKDIV1_4_CONFIG0(div_num);
-		break;
-	case 6 ... 10:
-		offset = CLKDIV6_10_CONFIG0(div_num);
-		break;
-	default:
-		BUG();
-		return 0;
-	}
+	for (i = 0; i < ARRAY_SIZE(clk_clocks); ++i)
+		if (clk_clocks[i].name && !clk_register(&clk_clocks[i]))
+			clk_enable(&clk_clocks[i]);
 
-	config0 = readl(ss_base + offset + 0x0);
-	config1 = readl(ss_base + offset + 0x4);
-	config2 = readl(ss_base + offset + 0x8);
-
-	seq = (config0 & 0xffff) | ((config1 & 0xf) << 16);
-	depth = config2 & 0xf;
-	hno = (config2 & (1<<6)) ? 1 : 0;
-	even = (config2 & (1<<5)) ? 1 : 0;
-	combined = DIVIDER(depth, seq, hno, even);
-
-	for (i = 0; i < ARRAY_SIZE(divide_table); i++) {
-		if (divide_table[i].value == combined)
-			return (input*2)/divide_table[i].ratio2;
-	}
-
-	printk(KERN_DEBUG "Unrecognised value in divide table %lx\n", combined);
+	REGISTER_GENERIC_LINUX_CLKS();
 
 	return 0;
 }
 
-static void dividedpll_clk_init(struct clk *clk)
-{
-	unsigned long num = clk->id - CLK_DDR_ID;
-	unsigned long data;
+static const unsigned long pll_cfg0_offset[] = {
+	CLKDIV0_CONFIG0,	/* cpu		*/
+	CLKDIV1_CONFIG0,	/* lmi		*/
+	CLKDIV2_CONFIG0,	/* blit		*/
+	CLKDIV3_CONFIG0,	/* sys		*/
+	CLKDIV4_CONFIG0,	/* fdma		*/
+	-1,	/* no configuration for ddr clk	*/
+	CLKDIV6_CONFIG0,	/* av		*/
+	CLKDIV7_CONFIG0,	/* spare	*/
+	CLKDIV8_CONFIG0,	/* eth		*/
+	CLKDIV9_CONFIG0,	/* st40_ick	*/
+	CLKDIV10_CONFIG0	/* st40_pck	*/
+};
 
-	data = readl(ss_base + CLK_PLL_SELECT_CFG);
-	clk->parent = &pllclks[(data & (1<<(num+1))) ? 1 : 0];
+static void sys_service_lock(int lock_enable)
+{
+	if (lock_enable) {
+		CLK_WRITE(SYS_SERVICE_ADDR + CLK_LOCK_CFG, 0x100);
+		return;
+	}
+	CLK_WRITE(SYS_SERVICE_ADDR + CLK_LOCK_CFG, 0xF0);
+	CLK_WRITE(SYS_SERVICE_ADDR + CLK_LOCK_CFG, 0x0F);
 }
 
-static void dividedpll_hw_set(unsigned long addr,
-		unsigned long cfg0, unsigned long cfg1,
-		unsigned long cfg2)
+static unsigned long pll_hw_evaluate(unsigned long input, U32 div_num)
 {
-	unsigned long flag;
+	unsigned long offset;
+	unsigned long config0, config1, config2;
+	unsigned long seq, depth, hno, even;
+	unsigned long combined, i;
 
-	addr += ss_base;
+	offset = pll_cfg0_offset[div_num];
 
-	local_irq_save(flag);
-	writel(0xf0, ss_base + CLK_LOCK_CFG);
-	writel(0x0f, ss_base + CLK_LOCK_CFG); /* UnLock */
+	config0 = CLK_READ(SYS_SERVICE_ADDR + offset);
+	config1 = CLK_READ(SYS_SERVICE_ADDR + offset + 0x4);
+	config2 = CLK_READ(SYS_SERVICE_ADDR + offset + 0x8);
+
+	seq = (config0 & 0xffff) | ((config1 & 0xf) << 16);
+	depth = config2 & 0xf;
+	hno = (config2 & (1 << 6)) ? 1 : 0;
+	even = (config2 & (1 << 5)) ? 1 : 0;
+	combined = DIVIDER(depth, seq, hno, even);
+
+	for (i = 0; i < ARRAY_SIZE(divide_table); i++)
+		if (divide_table[i].value == combined)
+			return (input * 2) / divide_table[i].ratio;
+
+	return 0;
+}
+
+static int clkgen_pll_recalc(clk_t *clk)
+{
+	if (clk->id < PLL_CPU || clk->id > PLL_ST40_PCK)
+		return CLK_ERR_BAD_PARAMETER;
+
+	if (clk->id == PLL_DDR) {
+		clk->rate = clk->parent->rate;
+		return 0;
+	}
+	clk->rate = pll_hw_evaluate(clk->parent->rate, clk->id - PLL_CPU);
+	return 0;
+}
+
+/*==========================================================
+Name:		clkgen_xtal_init
+description	Top Level System Lock
+===========================================================*/
+static int clkgen_xtal_init(clk_t *clk)
+{
+	if (!clk)
+		return CLK_ERR_BAD_PARAMETER;
+
+	/* Top recalc function */
+	if (clk->id == OSC_REF)
+		clk->rate = CRYSTAL;
+
+	return 0;
+}
+
+static unsigned long clkgen_pll_eval(unsigned long input, int id)
+{
+	unsigned long config0, config1;
+	unsigned long pll_num = id - PLLA;
+
+	config0 = CLK_READ(SYS_SERVICE_ADDR + 8 * pll_num);
+	config1 = CLK_READ(SYS_SERVICE_ADDR + 8 * pll_num + 4);
+
+#define  CLK_PLL_CONFIG1_POFF   (1<<13)
+	if (config1 & CLK_PLL_CONFIG1_POFF)
+		return 0;
+
+	return clk_pll800_freq(input, config0 | ((config1 & 0x7) << 16));
+}
+
+/*==========================================================
+Name:		clkgen_pll_init
+description	PLL clocks init
+===========================================================*/
+
+static int clkgen_pll_init(clk_t *clk)
+{
+	unsigned long data;
+
+	if (!clk || clk->id < PLLA || clk->id > PLL_ST40_PCK)
+		return CLK_ERR_BAD_PARAMETER;
+
+	/* 1. set the right parent */
+	if (clk->id < PLL_CPU)	/* PLLA and PLLB */
+		clk->parent = &clk_clocks[OSC_REF];
+	else {
+		data = CLK_READ(SYS_SERVICE_ADDR + PLL_SELECT_CFG) >> 1;
+		clk->parent =
+		    &clk_clocks[PLLA +
+				(data & (1 << (clk->id - PLL_CPU)) ? 1 : 0)];
+	}
+
+	/* 2. evaluate the rate */
+	if (clk->id < PLL_CPU)
+		clk->rate = clkgen_pll_eval(clk->parent->rate, clk->id);
+	else
+		clkgen_pll_recalc(clk);
+
+	return 0;
+}
+
+static void pll_hw_set(unsigned long addr, U32 cfg0, U32 cfg1, U32 cfg2)
+{
+	unsigned long flags;
+	addr += SYS_SERVICE_ADDR;
+
+	sys_service_lock(0);
 
 /*
  * On the 5197 platform it's mandatory change the clock setting with an
@@ -235,190 +353,335 @@ static void dividedpll_hw_set(unsigned long addr,
  *
  * All the code is self-contained in a single icache line
  */
-        asm volatile (".balign  32      \n"
-		      "mov.l    %5, @%4 \n" /* in X1 mode */
-		      "mov.l    %1, @(0,%0)\n" /* set     */
-		      "mov.l    %2, @(4,%0)\n" /*  the    */
-		      "mov.l    %3, @(8,%0)\n" /*   ratio */
-		      "mov.l    %6, @%4 \n" /* in Prog mode */
+	local_irq_save(flags);
 
-		      "tst	%7, %7	\n" /* a delay to wait stable signal */
+#define   CLK_MODE_CTRL_NULL    0x0
+#define   CLK_MODE_CTRL_X1      0x1
+#define   CLK_MODE_CTRL_PROG    0x2
+#define   CLK_MODE_CTRL_STDB    0x3
+	asm volatile (".balign  32      \n"
+		      "mov.l    %5, @%4 \n"	/* in X1 mode */
+		      "mov.l    %1, @(0,%0)\n"	/* set     */
+		      "mov.l    %2, @(4,%0)\n"	/*  the    */
+		      "mov.l    %3, @(8,%0)\n"	/*   ratio */
+		      "mov.l    %6, @%4 \n"	/* in Prog mode */
+		      "tst      %7, %7  \n"	/* wait stable signal */
 		      "2:		\n"
-		      "bf/s	2b	\n"
-		      " dt	%7	\n"
-		::    "r" (addr),
-		      "r" (cfg0),
-		      "r" (cfg1),
-		      "r" (cfg2), /* with enable */
-		      "r" (ss_base + CLK_MODE_CTRL),
-		      "r" (CLK_MODE_CTRL_X1),
-		      "r" (CLK_MODE_CTRL_PROG),
-		      "r" (1000000)
-		:     "memory");
-	writel(0x100, ss_base + CLK_LOCK_CFG); /* UnLock */
-	local_irq_restore(flag);
+		      "bf/s     2b      \n"
+		      " dt      %7      \n"
+		::	"r" (addr),
+			"r" (cfg0),
+			"r" (cfg1),
+			"r" (cfg2),	/* with enable */
+			"r" (SYS_SERVICE_ADDR + MODE_CONTROL),
+			"r" (CLK_MODE_CTRL_X1),
+			"r" (CLK_MODE_CTRL_PROG),
+			"r" (1000000)
+		:	"memory");
+	local_irq_restore(flags);
+
+	sys_service_lock(1);
 }
 
-static int dividedpll_clk_XXable(struct clk *clk, int enable)
+static int clkgen_pll_set_rate(clk_t *clk, unsigned long rate)
 {
-	unsigned long num = clk->id-CLK_DDR_ID;
-	unsigned long offset = CLKDIV_CONF0(num);
-	unsigned long flag;
-	unsigned long reg_cfg0, reg_cfg1, reg_cfg2;
+	unsigned long i, offset;
 
-	dbg_print("\n");
-	reg_cfg0 = readl(offset + ss_base);
-	reg_cfg1 = readl(offset + ss_base + 4);
-	reg_cfg2 = readl(offset + ss_base + 8);
-
-	if (enable)
-		reg_cfg2 |= (1<<4);
-	else
-		reg_cfg2 &= ~(1<<4);
-
-	dividedpll_hw_set(offset, reg_cfg0, reg_cfg1, reg_cfg2);
-
-	clk->rate = (enable ? divider_freq(clk->parent->rate, num) : 0);
-	return 0;
-}
-
-static int dividedpll_clk_disable(struct clk *clk)
-{
-	dbg_print("\n");
-	return dividedpll_clk_XXable(clk, 0);
-}
-
-static int dividedpll_clk_enable(struct clk *clk)
-{
-	dbg_print("\n");
-	return dividedpll_clk_XXable(clk, 1);
-}
-
-static int dividedpll_clk_set_rate(struct clk *clk, unsigned long rate)
-{
-	int i;
-	unsigned long offset = CLKDIV_CONF0(clk->id - CLK_DDR_ID);
+	if (clk->id < PLL_CPU)
+		return CLK_ERR_BAD_PARAMETER;
 
 	for (i = 0; i < ARRAY_SIZE(divide_table); i++)
-		if ((clk_get_rate(clk->parent)*2) / divide_table[i].ratio2 == rate)
+		if (((clk_get_rate(clk->parent) * 2) /
+		     divide_table[i].ratio) == rate)
 			break;
 
-	if (i == ARRAY_SIZE(divide_table)) /* not found! */
-		return -EINVAL;
+	if (i == ARRAY_SIZE(divide_table))	/* not found! */
+		return CLK_ERR_BAD_PARAMETER;
 
-	dbg_print("clock: %s from %uMHz to %u MHz\n", clk->name,
-			clk->rate, rate);
-	dbg_print("offset = 0x%x divider = %d\n", offset, divide_table[i].ratio2/2);
+	offset = pll_cfg0_offset[clk->id - PLL_CPU];
 
-	dividedpll_hw_set(offset, divide_table[i].cfg_0,
-		divide_table[i].cfg_1, divide_table[i].cfg_2 | (1<<4));
+	if (offset == -1) /* ddr case */
+		return CLK_ERR_BAD_PARAMETER;
+
+	pll_hw_set(offset, divide_table[i].cfg_0,
+			  divide_table[i].cfg_1,
+			  divide_table[i].cfg_2 | (1 << 4));
 
 	clk->rate = rate;
 	return 0;
 }
 
-static void dividedpll_clk_recalc(struct clk *clk)
-{
-	unsigned long num = clk->id - CLK_DDR_ID;
 
-	clk->rate = divider_freq(clk->parent->rate, num);
+static int clkgen_pll_xxable(clk_t *clk, unsigned long enable)
+{
+	unsigned long offset, reg_cfg0, reg_cfg1, reg_cfg2;
+
+	if (!clk || clk->id > PLL_ST40_PCK)
+		return CLK_ERR_BAD_PARAMETER;
+
+	if (clk->id < PLL_CPU)
+		return 0;
+
+	offset = pll_cfg0_offset[clk->id - PLL_CPU];
+
+	if (offset == -1) { /* ddr case */
+		clk->rate = clk->parent->rate;
+		return 0;
+	}
+
+	reg_cfg0 = CLK_READ(SYS_SERVICE_ADDR + offset);
+	reg_cfg1 = CLK_READ(SYS_SERVICE_ADDR + offset + 4);
+	reg_cfg2 = CLK_READ(SYS_SERVICE_ADDR + offset + 8);
+
+	if (enable)
+		reg_cfg2 |= (1 << 4);
+	else
+		reg_cfg2 &= ~(1 << 4);
+
+	pll_hw_set(offset, reg_cfg0, reg_cfg1, reg_cfg2);
+
+	clk->rate =
+	    (enable ? pll_hw_evaluate(clk->parent->rate, clk->id - PLL_CPU) :
+	     0);
+	return 0;
 }
 
-static struct clk_ops dividedpll_clk_ops = {
-	.init		= dividedpll_clk_init,
-	.recalc		= dividedpll_clk_recalc,
-	.enable		= dividedpll_clk_enable,
-	.disable	= dividedpll_clk_disable,
-	.set_rate	= dividedpll_clk_set_rate,
+static int clkgen_pll_enable(clk_t *clk)
+{
+	return clkgen_pll_xxable(clk, 1);
+}
+
+static int clkgen_pll_disable(clk_t *clk)
+{
+	return clkgen_pll_xxable(clk, 0);
+}
+
+static const unsigned long fs_cfg_offset[] = {
+	CLK_SPARE_SETUP0,
+	CLK_PCM_SETUP0,
+	CLK_SPDIF_SETUP0,
+	CLK_DSS_SETUP0,
+	CLK_PIX_SETUP0,
+	CLK_FDMA_FS_SETUP0,
+	CLK_AUX_SETUP0,
+	CLK_USB_SETUP0,
 };
 
-#define DIVIDEDPLL_CLK(_num, _name)					\
-{									\
-		.name	= _name,					\
-		.flags	= CLK_ALWAYS_ENABLED | CLK_RATE_PROPAGATES,	\
-		.ops	= &dividedpll_clk_ops,				\
-		.id	= _num,						\
-}
+/*==========================================================
+Name:		clkgen_fs_nit
+description	Sets the parent of the FS channel and recalculates its freq
+===========================================================*/
+static int clkgen_fs_init(clk_t *clk)
+{
+	if (!clk || clk->id < FSA_SPARE || clk->id > FSB_USB)
+		return CLK_ERR_BAD_PARAMETER;
 
-struct clk dividedpll_clks[] = {
-	DIVIDEDPLL_CLK(CLK_DDR_ID, "ddr"), /* or spare? */
-	DIVIDEDPLL_CLK(CLK_LMI_ID, "lmi"),
-	DIVIDEDPLL_CLK(CLK_BLT_ID, "blt"),
-	DIVIDEDPLL_CLK(CLK_SYS_ID, "sys"),
-	DIVIDEDPLL_CLK(CLK_FDMA_ID, "fdma"), /* can also be a freq synth */
-	/* 5: DDR */
-/*	More probably the DDR clk is that!...
- *	because it seems compliant with the CLK_PLL_SELECT_CFG
- *	value! (routed from PLLxB)
+	clk->parent = &clk_clocks[OSC_REF];
+	if (clk->id == FSA_SPARE || clk->id == FSB_PIX) {
+		unsigned long fs_setup;
+/* really horrible but it seems the FS requires a
+ * initialization sequence....
+ * Info acquired from target_pack
  */
-	DIVIDEDPLL_CLK(CLK_AV_ID, "av"),
-	/* 7: Spare */
-	DIVIDEDPLL_CLK(CLK_ETH_ID, "eth"),
-	DIVIDEDPLL_CLK(CLK_ST40_ID, "sh4_clk"),
-	DIVIDEDPLL_CLK(CLK_ST40P_ID, "st40_pck"),
-};
-
-/* SH4 generic clocks ------------------------------------------------------ */
-
-static void generic_clk_recalc(struct clk *clk)
-{
-	clk->rate = clk->parent->rate;
+		fs_setup = (clk->id < FSB_PIX ? FSA_SETUP : FSB_SETUP);
+		sys_service_lock(0);
+		CLK_WRITE(SYS_SERVICE_ADDR + fs_setup, (1 << 3));
+		CLK_WRITE(SYS_SERVICE_ADDR + fs_setup,
+			(1 << 3) | (1 << 4) | (0xF << 8));
+		sys_service_lock(1);
+	}
+	clkgen_fs_recalc(clk);
+	return 0;
 }
 
-static struct clk_ops generic_clk_ops = {
-	.recalc		= generic_clk_recalc,
-};
-
-static struct clk generic_module_clk = {
-	.name		= "module_clk",
-	.parent		= &dividedpll_clks[8], /* st40_pck */
-	.flags		= CLK_ALWAYS_ENABLED | CLK_RATE_PROPAGATES,
-	.ops		= &generic_clk_ops,
-};
-
-static struct clk generic_comms_clk = {
-	.name		= "comms_clk",
-	.parent		= &dividedpll_clks[3], /* clk_sys */
-	.flags		= CLK_ALWAYS_ENABLED | CLK_RATE_PROPAGATES,
-	.ops		= &generic_clk_ops,
-};
-
-int __init clk_init(void)
+/*==========================================================
+Name:		clkgen_fs_set_rate
+description	Sets the freq of the FS channels
+===========================================================*/
+static int clkgen_fs_set_rate(clk_t *clk, unsigned long rate)
 {
-	int i, ret;
+	int md, pe, sdiv, val;
+	unsigned long setup0, used_dco = 0;
 
-	ss_base = ioremap(SYS_SERV_BASE_ADDR, 1024);
-	if (! ss_base)
-		panic("Unable to remap system services");
+	if (!clk || clk->id < FSA_SPARE || clk->id > FSB_USB)
+		return CLK_ERR_BAD_PARAMETER;
 
-	ret = clk_register(&xtal_osc);
-	clk_enable(&xtal_osc);
+	if ((clk_fsyn_get_params(clk->parent->rate, rate, &md, &pe, &sdiv)) !=
+	    0)
+		return CLK_ERR_BAD_PARAMETER;
 
-	for (i = 0; i < 2; i++) {
-		ret |= clk_register(&pllclks[i]);
-		clk_enable(&pllclks[i]);
-	}
+	setup0 = fs_cfg_offset[clk->id - FSA_SPARE];
 
-	for (i = 0; i < ARRAY_SIZE(dividedpll_clks); i++) {
-		ret |= clk_register(&dividedpll_clks[i]);
-		clk_enable(&dividedpll_clks[i]);
-	}
+	md &= 0x1f;	/* fix sign */
+	sdiv &= 0x7;	/* fix sign */
+	pe &= 0xffff;	/* fix sign */
 
-	ret = clk_register(&generic_module_clk);
-	clk_enable(&generic_module_clk);
-	ret = clk_register(&generic_comms_clk);
-	clk_enable(&generic_comms_clk);
+	val = md | (sdiv << 6);/* set [md, sdiv] */
+	val |= FS_SEL_OUT | FS_OUT_ENABLED;
 
+	sys_service_lock(0);
 
-	/* Propagate the clk osc value down */
-	clk_set_rate(&xtal_osc, clk_get_rate(&xtal_osc));
-	clk_put(&xtal_osc);
+	if (clk->id == FSA_PCM || clk->id == FSA_SPDIF || clk->id == FSB_PIX) {
+		CLK_WRITE(SYS_SERVICE_ADDR + DCO_MODE_CFG, 0);
+		used_dco++;
+		}
 
-#ifdef CONFIG_CLK_LOW_LEVEL_DEBUG
-	CLK_UNLOCK();
-	writel(0x23, CLK_OBSERVE + SYS_SERV_BASE_ADDR);
-	CLK_LOCK();
-#endif
+	CLK_WRITE(SYS_SERVICE_ADDR + setup0 + 4, pe);
+	CLK_WRITE(SYS_SERVICE_ADDR + setup0, val);
+	CLK_WRITE(SYS_SERVICE_ADDR + setup0, val | FS_PROG_EN);
+	mdelay(10);
+	if (used_dco) {
+		CLK_WRITE(SYS_SERVICE_ADDR + DCO_MODE_CFG, 1 | FS_PROG_EN);
+		CLK_WRITE(SYS_SERVICE_ADDR + DCO_MODE_CFG, 0);
+		}
 
-	return ret;
+	CLK_WRITE(SYS_SERVICE_ADDR + setup0, val);
+	sys_service_lock(1);
+
+	clk->rate = rate;
+	return 0;
+}
+
+/*==========================================================
+Name:		clkgen_fs_clk_enable
+description	enables the FS channels
+===========================================================*/
+static int clkgen_fs_enable(clk_t *clk)
+{
+	unsigned long fs_setup, fs_value;
+	unsigned long setup0, setup0_value;
+
+	if (!clk || clk->id < FSA_SPARE || clk->id > FSB_USB)
+		return CLK_ERR_BAD_PARAMETER;
+
+	fs_setup = (clk->id < FSB_PIX ? FSA_SETUP : FSB_SETUP);
+	fs_value = CLK_READ(SYS_SERVICE_ADDR + fs_setup);
+
+	/* not reset */
+	fs_value |= FS_NOT_RESET;
+
+	/* enable analog part in fbX_setup */
+	fs_value &=  ~FS_ANALOG_POFF;
+
+	/* enable i-th digital part in fbX_setup */
+	fs_value |= FS_DIGITAL_PON((clk->id - FSA_SPARE) % 4);
+
+	setup0 = fs_cfg_offset[clk->id - FSA_SPARE];
+	setup0_value = CLK_READ(SYS_SERVICE_ADDR + setup0);
+	setup0_value |= FS_SEL_OUT | FS_OUT_ENABLED;
+
+	sys_service_lock(0);
+	CLK_WRITE(SYS_SERVICE_ADDR + fs_setup, fs_value);
+	CLK_WRITE(SYS_SERVICE_ADDR + setup0, setup0_value);
+	sys_service_lock(1);
+
+	clkgen_fs_recalc(clk);
+	return 0;
+}
+
+/*==========================================================
+Name:		clkgen_fs_clk_disable
+description	disables the individual channels of the FSA
+===========================================================*/
+static int clkgen_fs_disable(clk_t *clk)
+{
+	unsigned long setup0, tmp, fs_setup;
+
+	if (!clk || clk->id < FSA_SPARE || clk->id > FSB_USB)
+		return CLK_ERR_BAD_PARAMETER;
+
+	setup0 = fs_cfg_offset[clk->id - FSA_SPARE];
+
+	sys_service_lock(1);
+
+	tmp = CLK_READ(SYS_SERVICE_ADDR + setup0);
+	/* output disabled */
+	CLK_WRITE(SYS_SERVICE_ADDR + setup0, tmp & ~FS_OUT_ENABLED);
+
+	fs_setup = (clk->id < FSB_PIX ? FSA_SETUP : FSB_SETUP);
+	tmp = CLK_READ(SYS_SERVICE_ADDR + fs_setup);
+	/* disable the i-th digital part */
+	tmp &= ~FS_DIGITAL_PON((clk->id - FSA_SPARE) % 4);
+
+	if ((tmp & (0xf << 8)) == (0xf << 8))
+		/* disable analog and digital parts */
+		CLK_WRITE(SYS_SERVICE_ADDR + fs_setup, tmp | FS_ANALOG_POFF);
+	else
+		/* disable only digital part */
+		CLK_WRITE(SYS_SERVICE_ADDR + fs_setup, tmp);
+
+	sys_service_lock(1);
+	clk->rate = 0;
+	return 0;
+}
+
+/*==========================================================
+Name:		clkgen_fs_recalc
+description	Tells the programmed freq of the FS channel
+===========================================================*/
+static int clkgen_fs_recalc(clk_t *clk)
+{
+	unsigned long md = 0x1f;
+	unsigned long sdiv = 0x1C0;
+	unsigned long pe = 0xFFFF;
+	unsigned long setup0, val;
+
+	if (!clk || clk->id < FSA_SPARE || clk->id > FSB_USB)
+		return CLK_ERR_BAD_PARAMETER;
+
+	setup0 = fs_cfg_offset[clk->id - FSA_SPARE];
+
+	val = CLK_READ(SYS_SERVICE_ADDR + setup0);
+	md &= val;	/* 0-4 bits */
+	sdiv &= val;	/* 6-8 bits */
+	sdiv >>= 6;
+	pe &= CLK_READ(SYS_SERVICE_ADDR + setup0 + 4);
+	clk->rate = clk_fsyn_get_rate(clk->parent->rate, pe, md, sdiv);
+	return 0;
+}
+
+/*********************************************************************
+
+Functions to observe the clk on the test point provided on the
+	board-Debug Functions
+
+**********************************************************************/
+static int clkgen_fs_observe(clk_t *clk, unsigned long *freq)
+{
+	static const unsigned long obs_table[] =
+		{ 11, 12, 13, 14, 15, 16, -1, 17 };
+	unsigned long clk_out_sel = 0;
+
+	if (!clk || clk->id < FSA_SPARE || clk->id > FSB_USB)
+		return CLK_ERR_BAD_PARAMETER;
+
+	clk_out_sel = obs_table[clk->id - FSA_SPARE];
+
+	sys_service_lock(0);
+	if (clk_out_sel == -1)	/* o_f_synth_6 */
+		clk_out_sel = 0;
+	else
+		clk_out_sel |= (1 << 5);
+	CLK_WRITE(SYS_SERVICE_ADDR + CLK_OBS_CFG, clk_out_sel);
+	sys_service_lock(1);
+	return 0;
+
+}
+
+static int clkgen_pll_observe(clk_t *clk, unsigned long *divd)
+{
+	unsigned long clk_out_sel;
+
+	if (!clk)
+		return CLK_ERR_BAD_PARAMETER;
+
+	if (clk->id < PLL_CPU || clk->id > PLL_ST40_PCK)
+		return CLK_ERR_FEATURE_NOT_SUPPORTED;
+
+	clk_out_sel = clk->id - PLL_CPU;
+
+	sys_service_lock(0);
+	CLK_WRITE(SYS_SERVICE_ADDR + CLK_OBS_CFG, clk_out_sel | (1 << 5));
+	sys_service_lock(1);
+	return 0;
 }

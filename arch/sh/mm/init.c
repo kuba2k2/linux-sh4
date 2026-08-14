@@ -355,3 +355,14 @@ int memory_add_physaddr_to_nid(u64 addr)
 EXPORT_SYMBOL_GPL(memory_add_physaddr_to_nid);
 #endif
 #endif
+
+decl_subsys(mm, NULL, NULL);
+EXPORT_SYMBOL_GPL(mm_subsys);
+
+static int __init mm_sysfs_init(void)
+{
+	kobj_set_kset_s(&mm_subsys, kernel_subsys);
+	return subsystem_register(&mm_subsys);
+}
+
+postcore_initcall(mm_sysfs_init);

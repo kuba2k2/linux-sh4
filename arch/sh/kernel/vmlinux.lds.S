@@ -65,6 +65,7 @@ SECTIONS
   _end_uncached = .;
 
   .data : {			/* Data */
+	_sdata = .;
 	DATA_DATA
 
  	 /* Align the initial ramdisk image (INITRD) on page boundaries. */
@@ -125,6 +126,13 @@ SECTIONS
   __initramfs_start = .;
   .init.ramfs : { *(.init.ramfs) }
   __initramfs_end = .;
+#endif
+
+#ifdef CONFIG_DEBUG_MEMLEAK
+ . = ALIGN(4);
+  __memleak_offsets_start = .;
+  .init.memleak : { *(.init.memleak_offsets) }
+  __memleak_offsets_end = .;
 #endif
 
  . = ALIGN(4);

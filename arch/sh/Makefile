@@ -131,9 +131,11 @@ machdir-$(CONFIG_SH_7619_SOLUTION_ENGINE)	+= se/7619
 machdir-$(CONFIG_SH_LBOX_RE2)			+= lboxre2
 machdir-$(CONFIG_SH_MAGIC_PANEL_R2)		+= magicpanelr2
 # ST Boards
-machdir-$(CONFIG_SH_ST_CB101)			+= st/cb101
-machdir-$(CONFIG_SH_ST_CB102)			+= st/cb102
-machdir-$(CONFIG_SH_ST_CB103)			+= st/cb103
+machdir-$(CONFIG_SH_ST_CB104)			+= st/cb104
+machdir-$(CONFIG_SH_ST_FLDB)			+= st/fldb
+machdir-$(CONFIG_SH_ST_HDK5289)			+= st/hdk5289
+machdir-$(CONFIG_SH_ST_HDK7106)			+= st/hdk7106
+machdir-$(CONFIG_SH_ST_HDK7108)			+= st/hdk7108
 machdir-$(CONFIG_SH_ST_HMS1)			+= st/hms1
 machdir-$(CONFIG_SH_ST_MB360)			+= st/mb360 st/common
 machdir-$(CONFIG_SH_ST_MB374)			+= st/mb374 st/common
@@ -145,22 +147,21 @@ machdir-$(CONFIG_SH_ST_MB602)		        += st/mb602
 machdir-$(CONFIG_SH_ST_HMP7100) 		+= st/hmp7100
 machdir-$(CONFIG_SH_ST_HDREF) 			+= st/hdref
 machdir-$(CONFIG_SH_ST_MB618)			+= st/mb618 st/common
+machdir-$(CONFIG_SH_ST_HDK7111)			+= st/hdk7111
 machdir-$(CONFIG_SH_ST_MB628)			+= st/mb628 st/common
+machdir-$(CONFIG_SH_ST_7141EUD)			+= st/7141eud st/common
 machdir-$(CONFIG_SH_ST_MB671)			+= st/mb671 st/common
 machdir-$(CONFIG_SH_ST_MB680)			+= st/mb680 st/common
-machdir-$(CONFIG_SH_ST_MB704)			+= st/mb704
+machdir-$(CONFIG_SH_ST_MB796)			+= st/mb796 st/common
 machdir-$(CONFIG_SH_ST_PDK7105)			+= st/pdk7105
+machdir-$(CONFIG_SH_ST_HMP7105)			+= st/hmp7105 st/common
+machdir-$(CONFIG_SH_ST_IPIDTV7105)		+= st/ipidtv7105 st/common
+machdir-$(CONFIG_SH_ST_MB704)			+= st/mb704
+machdir-$(CONFIG_SH_ST_5197CAB)			+= st/5197cab
+machdir-$(CONFIG_SH_ST_MB837)			+= st/mb837
 machdir-$(CONFIG_SH_ST_MB839)			+= st/mb839
-# STSDK - FAE/STAPIREF_COMPAT - Add HMP board configuration
-machdir-$(CONFIG_SH_ST_HMP)			    += st/hmp
 # STSDK - FAE/STAPIREF_COMPAT - Add SAT7111 board configuration
-machdir-$(CONFIG_SH_ST_SAT7111)			+= st/sat7111 st/common
-# STSDK - FAE/STAPIREF_COMPAT - Add IDTV7109 board configuration
-machdir-$(CONFIG_SH_ST_IDTV7109)		+= st/idtv7109
-# STSDK - FAE/STAPIREF_COMPAT - Add MTV7109 board configuration
-machdir-$(CONFIG_SH_MTV7109_7109)		+= st/mtv7109
-# STSDK - FAE/STAPIREF_COMPAT - Add MB628E board configuration
-machdir-$(CONFIG_SH_ST_MB628E)			+= st/mb628e st/common
+machdir-$(CONFIG_SH_ST_SAT7111)                 += st/sat7111 st/common
 
 incdir-y	:= $(notdir $(firstword $(machdir-y)))
 

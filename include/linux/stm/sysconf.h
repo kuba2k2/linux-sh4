@@ -84,7 +84,74 @@ unsigned long sysconf_mask(struct sysconf_field *field);
  * Available register types:
  */
 
-#if defined(CONFIG_CPU_SUBTYPE_STX5197)
+#if defined(CONFIG_CPU_SUBTYPE_FLI7510)
+
+#define PRB_PU_CFG_1			0
+#define PRB_PU_CFG_2			1
+#define TRS_PU_CFG_0			2
+#define TRS_PU_CFG_1			3
+#define VDEC_PU_CFG_0			4
+#define VDEC_PU_CFG_1			5
+#define VOUT_PU_CFG_1			6
+
+#define CFG_RESET_CTL			PRB_PU_CFG_1, (0x00 / 4)
+#define CFG_BOOT_CTL			PRB_PU_CFG_1, (0x04 / 4)
+#define CFG_SYS1			PRB_PU_CFG_1, (0x08 / 4)
+#define CFG_MPX_CTL			PRB_PU_CFG_1, (0x0c / 4)
+#define CFG_PWR_DWN_CTL			PRB_PU_CFG_1, (0x10 / 4)
+#define CFG_SYS2			PRB_PU_CFG_1, (0x14 / 4)
+#define CFG_MODE_PIN_STATUS		PRB_PU_CFG_1, (0x18 / 4)
+#define CFG_PCI_ROPC_STATUS		PRB_PU_CFG_1, (0x1c / 4)
+
+#define CFG_ST40_HOST_BOOT_ADDR		PRB_PU_CFG_2, (0x00 / 4)
+#define CFG_ST40_CTL_BOOT_ADDR		PRB_PU_CFG_2, (0x04 / 4)
+#define CFG_SYS10			PRB_PU_CFG_2, (0x08 / 4)
+#define CFG_RNG_BIST_CTL		PRB_PU_CFG_2, (0x0c / 4)
+#define CFG_SYS12			PRB_PU_CFG_2, (0x10 / 4)
+#define CFG_SYS13			PRB_PU_CFG_2, (0x14 / 4)
+#define CFG_SYS14			PRB_PU_CFG_2, (0x18 / 4)
+#define CFG_EMI_ROPC_STATUS		PRB_PU_CFG_2, (0x1c / 4)
+
+#define CFG_COMMS_CONFIG_1		TRS_PU_CFG_0, (0x00 / 4)
+#define CFG_TRS_CONFIG			TRS_PU_CFG_0, (0x04 / 4)
+#define CFG_COMMS_CONFIG_2		TRS_PU_CFG_0, (0x08 / 4)
+#define CFG_USB_SOFT_JTAG		TRS_PU_CFG_0, (0x0c / 4)
+#define CFG_NOTUSED_1			TRS_PU_CFG_0, (0x10 / 4)
+#define CFG_NOTUSED_2			TRS_PU_CFG_0, (0x14 / 4)
+#define CFG_COMMS_TRS_STATUS		TRS_PU_CFG_0, (0x18 / 4)
+#define CFG_EXTRA_ID1_LSB		TRS_PU_CFG_0, (0x1c / 4)
+
+#define CFG_SPARE_1			TRS_PU_CFG_1, (0x00 / 4)
+#define CFG_SPARE_2			TRS_PU_CFG_1, (0x04 / 4)
+#define CFG_SPARE_3			TRS_PU_CFG_1, (0x08 / 4)
+#define CFG_NOTUSED_3			TRS_PU_CFG_1, (0x0c / 4)
+#define CFG_NOTUSED_4			TRS_PU_CFG_1, (0x10 / 4)
+#define CFG_NOTUSED_5			TRS_PU_CFG_1, (0x14 / 4)
+#define CFG_DEVICE_ID			TRS_PU_CFG_1, (0x18 / 4)
+#define CFG_EXTRA_ID1_MSB		TRS_PU_CFG_1, (0x1c / 4)
+
+#define CFG_TOP_SPARE_REG1		VDEC_PU_CFG_0, (0x00 / 4)
+#define CFG_TOP_SPARE_REG2		VDEC_PU_CFG_0, (0x04 / 4)
+#define CFG_TOP_SPARE_REG3		VDEC_PU_CFG_0, (0x08 / 4)
+#define CFG_ST231_DRA2_DEBUG		VDEC_PU_CFG_0, (0x0c / 4)
+#define CFG_ST231_AUD1_DEBUG		VDEC_PU_CFG_0, (0x10 / 4)
+#define CFG_ST231_AUD2_DEBUG		VDEC_PU_CFG_0, (0x14 / 4)
+
+#define CFG_ST231_DRA2_PERIPH_REG1	VDEC_PU_CFG_1, (0x00 / 4)
+#define CFG_ST231_DRA2_BOOT_REG2	VDEC_PU_CFG_1, (0x04 / 4)
+#define CFG_ST231_AUD1_PERIPH_REG3	VDEC_PU_CFG_1, (0x08 / 4)
+#define CFG_ST231_AUD1_BOOT_REG4	VDEC_PU_CFG_1, (0x0c / 4)
+#define CFG_ST231_AUD2_PERIPH_REG5	VDEC_PU_CFG_1, (0x10 / 4)
+#define CFG_ST231_AUD2_BOOT_REG6	VDEC_PU_CFG_1, (0x14 / 4)
+
+#define CFG_REG1_PIO_ALT_DATA_SEL	VOUT_PU_CFG_1, (0x00 / 4)
+#define CFG_REG2_PIO_ALT_DATA_SEL	VOUT_PU_CFG_1, (0x04 / 4)
+#define CFG_REG3_DEBUG_DATA_SEL		VOUT_PU_CFG_1, (0x08 / 4)
+#define CFG_REG4_DAC_CTRL		VOUT_PU_CFG_1, (0x0c / 4)
+#define CFG_REG5_VOUT_DEBUG_CTL		VOUT_PU_CFG_1, (0x10 / 4)
+#define CFG_REG6_TVOUT_DEBUG_CTL	VOUT_PU_CFG_1, (0x14 / 4)
+
+#elif defined(CONFIG_CPU_SUBTYPE_STX5197)
 
 #define HS_CFG 			0
 #define HD_CFG 			1
@@ -133,14 +200,16 @@ unsigned long sysconf_mask(struct sysconf_field *field);
 
 #elif defined(CONFIG_CPU_SUBTYPE_STX7108)
 
-#define NE_SYS_STA		0
-#define NE_SYS_CFG		1
-#define SE_SYS_STA		2
-#define SE_SYS_CFG		3
-#define NW_SYS_STA		4
-#define NW_SYS_CFG		5
-#define SW_SYS_STA		6
-#define SW_SYS_CFG		7
+#define SYS_STA_BANK0		0
+#define SYS_CFG_BANK0		1
+#define SYS_STA_BANK1		2
+#define SYS_CFG_BANK1		3
+#define SYS_STA_BANK2		4
+#define SYS_CFG_BANK2		5
+#define SYS_STA_BANK3		6
+#define SYS_CFG_BANK3		7
+#define SYS_STA_BANK4		8
+#define SYS_CFG_BANK4		9
 
 #else
 

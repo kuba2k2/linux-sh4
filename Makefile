@@ -34,8 +34,7 @@ MAKEFLAGS += -rR --no-print-directory
 
 # To put more focus on warnings, be less verbose as default
 # Use 'make V=1' to see the full commands
- 
- 
+
 ifdef V
   ifeq ("$(origin V)", "command line")
     KBUILD_VERBOSE = $(V)
@@ -291,7 +290,8 @@ OBJCOPY		= $(CROSS_COMPILE)objcopy
 OBJDUMP		= $(CROSS_COMPILE)objdump
 AWK		= awk
 GENKSYMS	= scripts/genksyms/genksyms
-DEPMOD		= /sbin/depmod
+DEPMOD_PATH	?= /sbin
+DEPMOD		= $(DEPMOD_PATH)/depmod
 KALLSYMS	= scripts/kallsyms
 PERL		= perl
 CHECK		= sparse
@@ -484,7 +484,6 @@ endif # $(dot-config)
 # Defaults vmlinux but it is usually overridden in the arch makefile
 all: vmlinux
 
-
 ifdef CONFIG_CC_OPTIMIZE_FOR_SIZE
 CFLAGS		+= -Os
 else
@@ -624,7 +623,7 @@ vmlinux-htable := $(tmp-vmlinux).mod.o
 
 # A temporary vmlinux is built for creating the related ELF
 # hash table through the modpost stage
-.tmp_vmlinux: $(vmlinux-lds) $(vmlinux-all) FORCE
+.tmp_vmlinux: $(vmlinux-all) FORCE
 	$(call cmd,vmlinux-modpost)
 	$(Q)$(MAKE) -f $(srctree)/scripts/Makefile.modpost $@
 
@@ -776,11 +775,10 @@ define rule_vmlinux-modpost
 	$(Q)echo 'cmd_$@ := $(cmd_vmlinux-modpost)' > $(dot-target).cmd
 endef
 
-include $(srctree)/scripts/ksymhash/Makefile
-
+include $(srctree)/scripts/Makefile.ksymhash
 
 # vmlinux image - including updated kernel symbols
-vmlinux:  $(vmlinux-lds) $(vmlinux-init) $(vmlinux-main) $(kallsyms.o) vmlinux.o \
+vmlinux: $(vmlinux-lds) $(vmlinux-init) $(vmlinux-main) $(kallsyms.o) vmlinux.o \
 	$(vmlinux-htable) FORCE
 ifdef CONFIG_HEADERS_CHECK
 	$(Q)$(MAKE) -f $(srctree)/Makefile headers_check
@@ -790,11 +788,8 @@ endif
 	$(Q)rm -f .old_version
 	$(rule_ksymhash)
 
-
-
 vmlinux.o: $(vmlinux-lds) $(vmlinux-init) $(vmlinux-main) $(kallsyms.o) FORCE
 	$(call if_changed_rule,vmlinux-modpost)
-
 
 # The actual objects are generated when descending, 
 # make sure no implicit rule kicks in
@@ -1536,7 +1531,6 @@ endif	# skip-makefile
 
 PHONY += FORCE
 FORCE:
-	@echo "#define CURRENTSVNVERSION \"$(shell svnversion $(PWD))\"" > $(PWD)/include/linux/stm/SvnVersion.h
 
 # Cancel implicit rules on top Makefile, `-rR' will apply to sub-makes.
 Makefile: ;

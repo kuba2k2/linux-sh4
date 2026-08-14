@@ -297,11 +297,7 @@ static char i2c_st[] = "i2c_st";
 static char spi_st[] = "spi_st_ssc";
 static struct platform_device stssc_devices[] = {
 	STSSC_DEVICE(0x18040000, 119, 2, 0, 1, 2),
-#ifndef CONFIG_SH_MTV7109_7109
 	STSSC_DEVICE(0x18041000, 118, 3, 0, 1, 2),
-#else
-	STSSC_DEVICE(0x18041000, 118, 0xff, 0xff, 0xff, 0xff),
-#endif
 	STSSC_DEVICE(0x18042000, 117, 4, 0, 1, 0xff),
 };
 
@@ -570,34 +566,22 @@ void stx7100_configure_pwm(struct plat_stm_pwm_data *data)
 }
 
 /* SH-RTC resources ----------------------------------------------------------- */
-static struct resource rtc_resource[]= {
-        [0] = {
-		.start = 0xffc80000,
-		.end   = 0xffc80000 + 0x3c,
-	        .flags = IORESOURCE_IO
-	},
-	[1] = { /* periodic irq */
-		.start = 21,
-		.end   = 21,
-	        .flags = IORESOURCE_IRQ
-	},
-	[2] = { /* carry irq */
-		.start = 22,
-		.end   = 22,
-	        .flags = IORESOURCE_IRQ
-	},
-	[3] = { /* alarm irq */
-		.start = 20,
-		.end   = 20,
-	        .flags = IORESOURCE_IRQ
-	},
-};
 
 static struct platform_device rtc_device = {
 	.name           = "sh-rtc",
 	.id             = -1,
-	.num_resources  = ARRAY_SIZE(rtc_resource),
-	.resource       = rtc_resource,
+	.num_resources  = 2,
+	.resource       = (struct resource []) {
+		{
+			.start = 0xffc80000,
+			.end   = 0xffc80000 + 0x3c,
+			.flags = IORESOURCE_IO
+		}, { /* Shared Period/Carry/Alarm IRQ */
+			.start = 20,
+			.end   = 20,
+			.flags = IORESOURCE_IRQ
+		},
+	},
 };
 
 /* LiRC resources ---------------------------------------------------------- */
@@ -695,11 +679,7 @@ static struct platform_device stm_stasc_devices[] = {
 		STPIO_ALT_OUT, STPIO_IN, STPIO_IN, STPIO_ALT_OUT), /* oe pin: 6 */
 	STASC_DEVICE(0x18032000, 121, -1, -1, 4, 3, 2, 4, 5,
 		STPIO_ALT_OUT, STPIO_IN, STPIO_IN, STPIO_ALT_OUT),
-#if defined CONFIG_SH_MTV7109_7109 
-	STASC_DEVICE(0x18033000, 120, -1, -1, 5, 0, 1, -1, -1,
-#else
 	STASC_DEVICE(0x18033000, 120, -1, -1, 5, 0, 1, 2, 3,
-#endif
 		STPIO_ALT_OUT, STPIO_IN, STPIO_IN, STPIO_ALT_OUT),
 };
 
@@ -852,6 +832,15 @@ void __init stx7100_early_device_init(void)
 		devid = sysconf_read(sc);
 		printk("Chip version %ld.%ld\n", (devid >> 4)+1, devid & 0xf);
 		boot_cpu_data.cut_minor = devid & 0xf;
+		if (devid == 0x24) {
+			/*
+			 * See ADCS 8135002 "STI7109 CUT 4.0 CHANGES
+			 * VERSUS CUT 3.X" for details of this change.
+			 */
+			printk("Setting version to 4.0 to match commercial branding\n");
+			boot_cpu_data.cut_major = 4;
+			boot_cpu_data.cut_minor = 0;
+		}
 	}
 
 	/* Configure the ST40 RTC to source its clock from clockgenB.
@@ -935,11 +924,7 @@ enum {
 
 	/* interrupt sources */
 	IRL0, IRL1, IRL2, IRL3, /* only IRLM mode described here */
-	TMU0, TMU1, TMU2_TUNI, TMU2_TICPI,
-	RTC_ATI, RTC_PRI, RTC_CUI,
-	SCIF_ERI, SCIF_RXI, SCIF_BRI, SCIF_TXI,
-	WDT,
-	HUDI,
+	TMU0, TMU1, TMU2, RTC, SCIF, WDT, HUDI,
 
 	SATA_DMAC, SATA_HOSTC,
 	PIO0, PIO1, PIO2,
@@ -961,7 +946,6 @@ enum {
 	ICAM3_KTE, ICAM3, MES_LMI_VID, MES_LMI_SYS,	/* Group 15 */
 
 	/* interrupt groups */
-	TMU2, RTC, SCIF,
 	SATA_SPLIT,
 	GROUP0, GROUP1, GROUP2, GROUP3,
 	GROUP4, GROUP5, GROUP6, GROUP7,
@@ -970,12 +954,12 @@ enum {
 };
 
 static struct intc_vect vectors[] = {
-	INTC_VECT(TMU0, 0x400), INTC_VECT(TMU1, 0x420),
-	INTC_VECT(TMU2_TUNI, 0x440), INTC_VECT(TMU2_TICPI, 0x460),
-	INTC_VECT(RTC_ATI, 0x480), INTC_VECT(RTC_PRI, 0x4a0),
-	INTC_VECT(RTC_CUI, 0x4c0),
-	INTC_VECT(SCIF_ERI, 0x4e0), INTC_VECT(SCIF_RXI, 0x500),
-	INTC_VECT(SCIF_BRI, 0x520), INTC_VECT(SCIF_TXI, 0x540),
+	INTC_VECT(TMU0, 0x400),
+	INTC_VECT(TMU1, 0x420),
+	INTC_VECT(TMU2, 0x440), INTC_VECT(TMU2, 0x460),
+	INTC_VECT(RTC, 0x480), INTC_VECT(RTC, 0x4a0), INTC_VECT(RTC, 0x4c0),
+	INTC_VECT(SCIF, 0x4e0), INTC_VECT(SCIF, 0x500),
+		INTC_VECT(SCIF, 0x520), INTC_VECT(SCIF, 0x540),
 	INTC_VECT(WDT, 0x560),
 	INTC_VECT(HUDI, 0x600),
 
@@ -1016,10 +1000,6 @@ static struct intc_vect vectors[] = {
 };
 
 static struct intc_group groups[] = {
-	INTC_GROUP(TMU2, TMU2_TUNI, TMU2_TICPI),
-	INTC_GROUP(RTC, RTC_ATI, RTC_PRI, RTC_CUI),
-	INTC_GROUP(SCIF, SCIF_ERI, SCIF_RXI, SCIF_BRI, SCIF_TXI),
-
 	INTC_GROUP(SATA_SPLIT, SATA_DMAC, SATA_HOSTC),
 	INTC_GROUP(GROUP0, PIO5, PIO4, PIO3, MTP),
 	INTC_GROUP(GROUP1, SSC2, SSC1, SSC0),
@@ -1037,37 +1017,6 @@ static struct intc_group groups[] = {
 	INTC_GROUP(GROUP13, SIG_CHK, TKDMA, CRIPTO_SIG_DMA, CRIPTO_SIG_CHK),
 	INTC_GROUP(GROUP14, OHCI, EHCI, SATA, BDISP_CQ1),
 	INTC_GROUP(GROUP15, ICAM3_KTE, ICAM3, MES_LMI_VID, MES_LMI_SYS),
-};
-
-static struct intc_prio priorities[] = {
-/* INTC */
-	INTC_PRIO(RTC,        4),
-	INTC_PRIO(TMU2,       4),
-	INTC_PRIO(TMU1,      15),
-	INTC_PRIO(TMU0,       1),
-	INTC_PRIO(WDT,       15),
-	INTC_PRIO(HUDI,      15),
-	INTC_PRIO(SCIF,       7),
-/* INTC2 */
-	INTC_PRIO(PIO0,       5),
-	INTC_PRIO(PIO1,       5),
-	INTC_PRIO(PIO2,       5),
-	INTC_PRIO(SATA_SPLIT, 9),
-	INTC_PRIO(GROUP0,     6),
-	INTC_PRIO(GROUP1,     7),
-	INTC_PRIO(GROUP3,     7),
-	INTC_PRIO(GROUP4,     7),
-	INTC_PRIO(GROUP5,     8),
-	INTC_PRIO(GROUP6,    12),
-	INTC_PRIO(GROUP7,    10),
-	INTC_PRIO(GROUP8,    11),
-	INTC_PRIO(GROUP9,    12),
-	INTC_PRIO(GROUP10,   13),
-	INTC_PRIO(GROUP11,    5),
-	INTC_PRIO(GROUP12,    9),
-	INTC_PRIO(GROUP13,    8),
-	INTC_PRIO(GROUP14,    9),
-	INTC_PRIO(GROUP15,    7),
 };
 
 static struct intc_prio_reg prio_registers[] = {
@@ -1114,7 +1063,7 @@ static struct intc_mask_reg mask_registers[] = {
 };
 
 static DECLARE_INTC_DESC(intc_desc, "stx7100", vectors, groups,
-			 priorities, mask_registers, prio_registers, NULL);
+			 mask_registers, prio_registers, NULL);
 
 static struct intc_vect vectors_irlm[] = {
 	INTC_VECT(IRL0, 0x240), INTC_VECT(IRL1, 0x2a0),
@@ -1122,7 +1071,7 @@ static struct intc_vect vectors_irlm[] = {
 };
 
 static DECLARE_INTC_DESC(intc_desc_irlm, "stx7100_irlm", vectors_irlm, NULL,
-			 priorities, NULL, prio_registers, NULL);
+			 NULL, prio_registers, NULL);
 
 void __init plat_irq_setup(void)
 {

@@ -197,6 +197,8 @@ struct kset _varname##_subsys = { \
 
 /* The global /sys/kernel/ subsystem for people to chain off of */
 extern struct kset kernel_subsys;
+/* The global /sys/kernel/mm/ subsystem for people to chain off of */
+extern struct kset mm_subsys;
 /* The global /sys/hypervisor/ subsystem  */
 extern struct kset hypervisor_subsys;
 

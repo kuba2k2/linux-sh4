@@ -956,7 +956,7 @@ static int snd_stm_pcm_player_probe(struct platform_device *pdev)
 
 	/* FDMA transfer size depends (among others ;-) on FIFO length,
 	 * which is:
-	 * - 30 cells (120 bytes) in STx710x and STx7200 cut 1.0
+	 * - 30 cells (120 bytes) in STx7100/9 and STx7200 cut 1.0
 	 * - 70 cells (280 bytes) in STx7111 and STx7200 cut 2.0. */
 
 	if (pcm_player->ver < ver__AUD_PCMOUT__65_1_3)
@@ -992,6 +992,11 @@ static int snd_stm_pcm_player_probe(struct platform_device *pdev)
 	for (i = 0; i < pcm_player->channels_constraint.count; i++)
 		snd_stm_printd(0, "Player capable of playing %u-channels PCM."
 				"\n", pcm_player->channels_constraint.list[i]);
+
+	/* STx7100 has a problem with 16/16 bits FIFO organization,
+	 * so we disable the 16 bits samples capability... */
+	if (pcm_player->ver <= ver__AUD_PCMOUT__90_1_3)
+		snd_stm_pcm_player_hw.formats &= ~SNDRV_PCM_FMTBIT_S16_LE;
 
 	/* Create ALSA lowlevel device */
 

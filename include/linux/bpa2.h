@@ -61,18 +61,14 @@ void bpa2_free_pages(struct bpa2_part *part, unsigned long base);
 /*
  * Backward compatibility interface (bigphysarea)
  */
-//caddr_t  bigphysarea_alloc(unsigned int size);
-//void  bigphysarea_free(caddr_t  addr,unsigned int size);
-//caddr_t  bigphysarea_alloc_pages(int count, int align, int priority);
 
 /* Original interface */
-#if  1
 #define bigphysarea_alloc(size) \
 		bigphysarea_alloc_pages(PAGE_ALIGN(size) >> PAGE_SHIFT, \
 		1, GFP_KERNEL)
 #define bigphysarea_free(addr, size) \
 		bigphysarea_free_pages(addr)
-#endif
+
 /* New(er) interface */
 #if defined(CONFIG_BPA2_ALLOC_TRACE)
 #define bigphysarea_alloc_pages(count, align, priority) \

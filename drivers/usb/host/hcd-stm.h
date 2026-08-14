@@ -64,6 +64,16 @@ struct drv_usb_data {
 	void *ahb2stbus_protocol_base;
 	struct platform_device *ehci_device;
 	struct platform_device *ohci_device;
+#ifdef CONFIG_PM
+	unsigned int suspend_counter;
+#endif
 };
 
+#ifdef CONFIG_PM
+int stm_ehci_hcd_register(struct platform_device *);
+int stm_ehci_hcd_unregister(struct platform_device *);
+
+int stm_ohci_hcd_register(struct platform_device *);
+int stm_ohci_hcd_unregister(struct platform_device *);
+#endif
 #endif

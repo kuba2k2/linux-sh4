@@ -16,7 +16,11 @@
 #include <linux/timex.h>
 #include <linux/sched.h>
 #include <linux/clockchips.h>
+#ifdef CONFIG_STM_DRIVERS
+#include <linux/stm/clk.h>
+#else
 #include <asm/clock.h>
+#endif
 #include <asm/rtc.h>
 #include <asm/timer.h>
 #include <asm/kgdb.h>

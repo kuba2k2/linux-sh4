@@ -21,11 +21,12 @@
 #include <linux/smp.h>
 #include <linux/sched.h>	/* set_cpus_allowed() */
 #include <linux/stm/pm.h>
+#include <linux/io.h>
+#include <linux/stm/clk.h>
 
 #include <asm/processor.h>
-#include <asm/freq.h>
-#include <asm/io.h>
-#include <asm/clock.h>
+
+
 
 static struct clk *sh4_clk;
 static struct cpufreq_frequency_table cpu_freqs[] = {
@@ -50,8 +51,12 @@ static inline unsigned long _1_ms_lpj(void)
  #include "./cpufreq-stx7200.c"
 #elif defined(CONFIG_CPU_SUBTYPE_STX7105)
  #include "./cpufreq-stx7105.c"
+#elif defined(CONFIG_CPU_SUBTYPE_STX7108)
+ #include "./cpufreq-stx7108.c"
 #elif defined(CONFIG_CPU_SUBTYPE_STX5197)
  #include "./cpufreq-stx5197.c"
+#elif defined(CONFIG_CPU_SUBTYPE_STX5206)
+ #include "./cpufreq-stx5206.c"
 #else
  #error "The CPUFrequency scaling isn't supported on this SOC"
 #endif

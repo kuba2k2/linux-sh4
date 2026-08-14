@@ -239,7 +239,7 @@ void Platform_CacheInvalidate(
 	const void * const pStartAddress,
 	const DWORD dwLengthInBytes)
 {
-	__flush_invalidate_region((void *)pStartAddress, (dwLengthInBytes));
+	dma_cache_inv((void *)pStartAddress, (dwLengthInBytes));
 }
 
 void Platform_CachePurge(
@@ -247,7 +247,7 @@ void Platform_CachePurge(
 	const void * const pStartAddress,
 	const DWORD dwLengthInBytes)
 {
-	__flush_purge_region((void *)pStartAddress, (dwLengthInBytes));
+	dma_cache_wback_inv((void *)pStartAddress, (dwLengthInBytes));
 }
 
 void Platform_GetFlowControlParameters(

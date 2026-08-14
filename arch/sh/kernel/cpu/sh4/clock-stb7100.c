@@ -12,7 +12,7 @@
 #include <linux/gfp.h>
 #include <linux/slab.h>
 #include <linux/pm.h>
-#include <asm/clock.h>
+#include <linux/stm/clk.h>
 #include <asm/freq.h>
 #include <asm/io.h>
 #include <asm-generic/div64.h>
@@ -235,6 +235,7 @@ static void comms_clk_recalc(struct clk *clk)
 }
 
 static struct clk_ops comms_clk_ops = {
+	.init	= comms_clk_recalc,
 	.recalc	= comms_clk_recalc,
 };
 
@@ -273,11 +274,6 @@ int __init clk_init(void)
 	}
 	clk_register(&comms_clk);
 	clk_enable(&comms_clk);
-	/* Propogate the PLL values down */
-	clk_set_rate(&pll0_clk, clk_get_rate(&pll0_clk));
-	clk_put(&pll0_clk);
-	clk_set_rate(&pll1_clk, clk_get_rate(&pll1_clk));
-	clk_put(&pll1_clk);
 
 #ifdef CONFIG_CLK_LOW_LEVEL_DEBUG
 	iowrite32(0xc0de, clkgena_base);

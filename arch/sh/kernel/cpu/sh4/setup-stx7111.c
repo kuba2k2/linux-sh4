@@ -11,6 +11,7 @@
 #include <linux/platform_device.h>
 #include <linux/init.h>
 #include <linux/serial.h>
+#include <linux/gpio.h>
 #include <linux/io.h>
 #include <linux/i2c.h>
 #include <linux/delay.h>
@@ -544,120 +545,22 @@ void __init stx7111_configure_lirc(lirc_scd_t *scd)
 	platform_device_register(&lirc_device);
 }
 
-/* NAND Resources ---------------------------------------------------------- */
-
-static void nand_cmd_ctrl(struct mtd_info *mtd, int cmd, unsigned int ctrl)
+void __init stx7111_configure_nand(struct platform_device *pdev)
 {
-	struct nand_chip *this = mtd->priv;
+	/* EMI Bank base address */
+	/*  - setup done in stm_nand_emi probe */
 
-	if (ctrl & NAND_CTRL_CHANGE) {
+	/* NAND Controller base address */
+	pdev->resource[0].start	= 0xFE701000;
+	pdev->resource[0].end	= 0xFE701FFF;
 
-		if (ctrl & NAND_CLE) {
-			this->IO_ADDR_W = (void *)((unsigned int)this->IO_ADDR_W |
-						   (unsigned int)(1 << 17));
-		}
-		else {
-			this->IO_ADDR_W = (void *)((unsigned int)this->IO_ADDR_W &
-						   ~(unsigned int)(1 << 17));
-		}
+	/* NAND Controller IRQ */
+	pdev->resource[1].start = evt2irq(0x14c0);
+	pdev->resource[1].end	= evt2irq(0x14c0);
 
-		if (ctrl & NAND_ALE) {
-			this->IO_ADDR_W = (void *)((unsigned int)this->IO_ADDR_W |
-						   (unsigned int)(1 << 18));
-		}
-		else {
-			this->IO_ADDR_W = (void *)((unsigned int)this->IO_ADDR_W &
-						   ~(unsigned int)(1 << 18));
-		}
-	}
-
-	if (cmd != NAND_CMD_NONE) {
-		writeb(cmd, this->IO_ADDR_W);
-	}
+	platform_device_register(pdev);
 }
 
-static void nand_write_buf(struct mtd_info *mtd, const uint8_t *buf, int len)
-{
-	int i;
-	struct nand_chip *chip = mtd->priv;
-
-	/* write buf up to 4-byte boundary */
-	while ((unsigned int)buf & 0x3) {
-		writeb(*buf++, chip->IO_ADDR_W);
-		len--;
-	}
-
-	writesl(chip->IO_ADDR_W, buf, len/4);
-
-	/* mop up trailing bytes */
-	for (i = (len & ~0x3); i < len; i++) {
-		writeb(buf[i], chip->IO_ADDR_W);
-	}
-}
-
-static void nand_read_buf(struct mtd_info *mtd, uint8_t *buf, int len)
-{
-	int i;
-	struct nand_chip *chip = mtd->priv;
-
-	/* read buf up to 4-byte boundary */
-	while ((unsigned int)buf & 0x3) {
-		*buf++ = readb(chip->IO_ADDR_R);
-		len--;
-	}
-
-	readsl(chip->IO_ADDR_R, buf, len/4);
-
-	/* mop up trailing bytes */
-	for (i = (len & ~0x3); i < len; i++) {
-		buf[i] = readb(chip->IO_ADDR_R);
-	}
-}
-
-static const char *nand_part_probes[] = { "cmdlinepart", NULL };
-
-static struct platform_device nand_flash[] = {
-	EMI_NAND_DEVICE(0),
-	EMI_NAND_DEVICE(1),
-	EMI_NAND_DEVICE(2),
-	EMI_NAND_DEVICE(3),
-	EMI_NAND_DEVICE(4),
- };
-
-
-/*
- * stx7111_configure_nand - Configures NAND support for the STx7111
- *
- * Requires generic platform NAND driver (CONFIG_MTD_NAND_PLATFORM).
- * Uses 'gen_nand.x' as ID for specifying MTD partitions on the kernel
- * command line.
- */
-void __init stx7111_configure_nand(struct plat_stmnand_data *data)
-{
-	unsigned int bank_base, bank_end;
-	unsigned int emi_bank = data->emi_bank;
-
-	struct platform_nand_data *nand_private_data =
-		nand_flash[emi_bank].dev.platform_data;
-
-	bank_base = emi_bank_base(emi_bank) + data->emi_withinbankoffset;
-	if (emi_bank == 4)
-		bank_end = 0x07ffffff;
-	else
-		bank_end = emi_bank_base(emi_bank+1) - 1;
-
-	printk("Configuring EMI Bank%d for NAND device\n", emi_bank);
-	emi_config_nand(data->emi_bank, data->emi_timing_data);
-
-	nand_flash[emi_bank].resource[0].start = bank_base;
-	nand_flash[emi_bank].resource[0].end = bank_end;
-
-	nand_private_data->chip.chip_delay = data->chip_delay;
-	nand_private_data->chip.partitions = data->mtd_parts;
-	nand_private_data->chip.nr_partitions = data->nr_parts;
-
-	platform_device_register(&nand_flash[emi_bank]);
-}
 
 /*
  * PCI Bus initialisation
@@ -665,113 +568,244 @@ void __init stx7111_configure_nand(struct plat_stmnand_data *data)
  */
 
 
-/* This function assumes you are using the dedicated pins. Production boards will
- * more likely use the external interrupt pins and save the PIOs
- */
+/* This function assumes you are using the dedicated pins. Production boards
+ * will more likely use the external interrupt pins and save the PIOs */
 int stx7111_pcibios_map_platform_irq(struct pci_config_data *pci_config, u8 pin)
 {
 	int irq;
 	int pin_type;
 
-	if((pin > 4) || (pin < 1)) return -1;
+	if ((pin > 4) || (pin < 1))
+		return -1;
 
 	pin_type = pci_config->pci_irq[pin - 1];
 
 	switch(pin_type) {
-		case PCI_PIN_DEFAULT:
-			irq = evt2irq(0xa00 + ( (pin - 1) * 0x20 ));
-			break;
-		case PCI_PIN_UNUSED:
-			irq = -1; /* Not used */
-			break;
-		default:
-			irq = pin_type; /* Take whatever interrupt you are told */
-			break;
+	case PCI_PIN_DEFAULT:
+		irq = evt2irq(0xa00 + ((pin - 1) * 0x20));
+		break;
+	case PCI_PIN_ALTERNATIVE:
+		/* There is no alternative here ;-) */
+		BUG();
+		irq = -1;
+		break;
+	case PCI_PIN_UNUSED:
+		irq = -1; /* Not used */
+		break;
+	default:
+		/* Take whatever interrupt you are told */
+		irq = pin_type;
+		break;
 	}
 
 	return irq;
 }
 
+static struct platform_device stx7111_pci_device = {
+	.name = "pci_stm",
+	.id = -1,
+	.num_resources = 7,
+	.resource = (struct resource[]) {
+		{
+			.name = "Memory",
 #ifdef CONFIG_32BIT
-#define PCI_WINDOW_START 0xc0000000
-#define PCI_WINDOW_SIZE  0x20000000 /* 512 Megs */
+			.start = 0xc0000000,
+			.end = 0xdfffffff, /* 512 MB */
 #else
-#define PCI_WINDOW_START 0x08000000
-#define PCI_WINDOW_SIZE  0x04000000 /* 64 Megs */
+			.start = 0x08000000,
+			.end = 0x0bffffff, /* 64 MB */
 #endif
-
-static struct platform_device pci_device =
-	PCI_DEVICE(0xfe400000, 0xfe560000, PCI_WINDOW_START, PCI_WINDOW_SIZE, evt2irq(0x1280), evt2irq(0x1200));
+			.flags = IORESOURCE_MEM,
+		}, {
+			.name = "IO",
+			.start = 0x0400,
+			.end = 0xffff,
+			.flags = IORESOURCE_IO,
+		}, {
+			.name = "EMISS",
+			.start = 0xfe400000,
+			.end = 0xfe4017fc,
+			.flags = IORESOURCE_MEM,
+		}, {
+			.name = "PCI-AHB",
+			.start = 0xfe560000,
+			.end = 0xfe5600ff,
+			.flags = IORESOURCE_MEM,
+		}, {
+			.name = "DMA",
+			.start = evt2irq(0x1280),
+			.end = evt2irq(0x1280),
+			.flags = IORESOURCE_IRQ,
+		}, {
+			.name = "Error",
+			.start = evt2irq(0x1200),
+			.end = evt2irq(0x1200),
+			.flags = IORESOURCE_IRQ,
+		}, { /* Keep this one last */
+			.name = "SERR",
+			/* .start & .end set in stx7111_configure_pci() */
+			.flags = IORESOURCE_IRQ,
+		}
+	},
+};
 
 void __init stx7111_configure_pci(struct pci_config_data *pci_conf)
 {
 	int i;
 	struct sysconf_field *sc;
 	struct stpio_pin *pin;
-	static const char *int_name[] = {"PCI INT A","PCI INT B","PCI INT C","PCI INT D"};
-	static const char *req_name[] = {"PCI REQ 0 ","PCI REQ 1","PCI REQ 2","PCI REQ 3"};
-	static const char *gnt_name[] = {"PCI GNT 0 ","PCI GNT 1","PCI GNT 2","PCI GNT 3"};
 
-
-#ifndef CONFIG_PCI
-	return;
-#else
+	/* LLA clocks have these horrible names... */
+	pci_conf->clk_name = "CLKA_PCI";
 
 	/* Fill in the default values for the 7111 */
 	if(!pci_conf->ad_override_default) {
-		pci_conf->ad_threshold = 5;pci_conf->ad_read_ahead = 1;
-		pci_conf->ad_chunks_in_msg = 0; pci_conf->ad_pcks_in_chunk = 0;
-		pci_conf->ad_trigger_mode = 1; pci_conf->ad_max_opcode = 5;
+		pci_conf->ad_threshold = 5;
+		pci_conf->ad_read_ahead = 1;
+		pci_conf->ad_chunks_in_msg = 0;
+		pci_conf->ad_pcks_in_chunk = 0;
+		pci_conf->ad_trigger_mode = 1;
+		pci_conf->ad_max_opcode = 5;
 		pci_conf->ad_posted = 1;
 	}
 
 	/* Copy over platform specific data to driver */
-	pci_device.dev.platform_data = pci_conf;
+	stx7111_pci_device.dev.platform_data = pci_conf;
 
+#if defined(CONFIG_PM)
+#warning TODO: PCI Power Management
+#endif
 	/* Claim and power up the PCI cell */
 	sc = sysconf_claim(SYS_CFG, 32, 2, 2, "PCI Power");
-	sysconf_write(sc, 0); // We will need to stash this somewhere for power management.
-
+	sysconf_write(sc, 0);
 	sc = sysconf_claim(SYS_STA, 15, 2, 2, "PCI Power status");
-	while(sysconf_read(sc)); // Loop until powered up
+	while (sysconf_read(sc))
+		cpu_relax(); /* Loop until powered up */
 
 	/* Claim and set pads into PCI mode */
 	sc = sysconf_claim(SYS_CFG, 31, 20, 20, "PCI");
 	sysconf_write(sc, 1);
 
-	for(i = 0; i < 4; i++) {
-                if(pci_conf->pci_irq[i] == PCI_PIN_DEFAULT) {
-			/* Set the alternate function correctly in sysconfig */
-			pin = stpio_request_pin(3, (i == 0) ? 7 : (3 - i), int_name[i], STPIO_IN);
-			sc = sysconf_claim(SYS_CFG, 5, 9 + i, 9 + i, int_name[i]);
-			sysconf_write(sc, 1);
-                }
-        }
+	/* REQ/GNT[0] are dedicated EMI pins */
+	BUG_ON(pci_conf->req_gnt[0] != PCI_PIN_DEFAULT);
 
-	/* REQ/GNT 0 are dedicated pins */
-	for( i = 1; i < 4; i++ ) {
-		if(pci_conf->req_gnt[i] == PCI_PIN_DEFAULT) {
-			pin = stpio_request_pin(0, ((3 - i) * 2) + 2, req_name[i], STPIO_IN);
-			pin = stpio_request_pin(2, (3 - i) + 5 , gnt_name[i], STPIO_ALT_OUT);
-			sc = sysconf_claim(SYS_CFG, 5, (3 - i) + 2,  (3 - i) + 2, req_name[i]);
+	/* Configure the REQ/GNT[1..3], muxed with PIOs */
+	for (i = 1; i < 4; i++) {
+		static const char *req_name[] = {
+			"PCI REQ 0",
+			"PCI REQ 1",
+			"PCI REQ 2",
+			"PCI REQ 3"
+		};
+		static const char *gnt_name[] = {
+			"PCI GNT 0",
+			"PCI GNT 1",
+			"PCI GNT 2",
+			"PCI GNT 3"
+		};
+
+		switch (pci_conf->req_gnt[i]) {
+		case PCI_PIN_DEFAULT:
+			if (!stpio_request_pin(0, ((3 - i) * 2) + 2,
+					req_name[i], STPIO_IN))
+				printk(KERN_ERR "Unable to configure PIO for "
+						"%s\n", req_name[i]);
+			if (!stpio_request_pin(2, (3 - i) + 5 ,
+					gnt_name[i], STPIO_ALT_OUT))
+				printk(KERN_ERR "Unable to configure PIO for "
+						"%s\n", gnt_name[i]);
+			sc = sysconf_claim(SYS_CFG, 5, (3 - i) + 2,
+					(3 - i) + 2, req_name[i]);
 			sysconf_write(sc, 1);
+			break;
+		case PCI_PIN_UNUSED:
+			/* Unused is unused - nothing to do */
+			break;
+		default:
+			/* No alternative here... */
+			BUG();
+			break;
 		}
 	}
 
-	/* Enable the SERR interrupt if wired up */
-	if(pci_conf->serr_irq == PCI_PIN_DEFAULT ) {
-		/* Use the default */
-		pin = stpio_request_pin(5, 5, pci_device.resource[5].name, STPIO_IN);
+	/* Configure interrupt PIOs */
+	for (i = 0; i < 4; i++) {
+		static const char *int_name[] = {
+			"PCI INT A",
+			"PCI INT B",
+			"PCI INT C",
+			"PCI INT D"
+		};
+
+                switch (pci_conf->pci_irq[i]) {
+		case PCI_PIN_ALTERNATIVE:
+			/* No alternative here... */
+			BUG();
+			break;
+		case PCI_PIN_DEFAULT:
+			/* Set the alternate function correctly in sysconfig */
+			pin = stpio_request_pin(3, (i == 0) ? 7 : (3 - i),
+					int_name[i], STPIO_IN);
+			sc = sysconf_claim(SYS_CFG, 5, 9 + i, 9 + i,
+					int_name[i]);
+			sysconf_write(sc, 1);
+			break;
+		default:
+			/* Unused or interrupt number passed, nothing to do */
+			break;
+		}
+        }
+
+	/* Configure the SERR interrupt (if wired up) */
+	switch (pci_conf->serr_irq) {
+	case PCI_PIN_DEFAULT:
+		if (stpio_request_pin(5, 5, "PCI SERR#", STPIO_IN)) {
+			pci_conf->serr_irq = gpio_to_irq(stpio_to_gpio(5, 5));
+			set_irq_type(pci_conf->serr_irq, IRQ_TYPE_LEVEL_LOW);
+		} else {
+			printk(KERN_WARNING "%s(): Failed to claim PCI SERR# "
+					"PIO!\n", __func__);
+			pci_conf->serr_irq = PCI_PIN_UNUSED;
+		}
+		break;
+	case PCI_PIN_ALTERNATIVE:
+		/* No alternative here */
+		BUG();
+		pci_conf->serr_irq = PCI_PIN_UNUSED;
+		break;
+	}
+	if (pci_conf->serr_irq == PCI_PIN_UNUSED) {
+		/* "Disable" the SERR IRQ resource (it's last on the list) */
+		stx7111_pci_device.num_resources--;
 	} else {
-		pci_device.resource[5].start = 	pci_device.resource[5].end = pci_conf->serr_irq;
+		/* The SERR IRQ resource is last */
+		int res_num = stx7111_pci_device.num_resources - 1;
+		struct resource *res = &stx7111_pci_device.resource[res_num];
+
+		res->start = pci_conf->serr_irq;
+		res->end = pci_conf->serr_irq;
 	}
 
-	platform_device_register(&pci_device);
-#endif
+	platform_device_register(&stx7111_pci_device);
 }
 
 
-/* Early resources (sysconf and PIO) --------------------------------------- */
+
+
+/* Other resources -------------------------------------------------------- */
+
+static struct platform_device ilc3_device = {
+	.name		= "ilc3",
+	.id		= -1,
+	.num_resources	= 1,
+	.resource	= (struct resource[]) {
+		{
+			.start	= 0xfd000000,
+			.end	= 0xfd000000 + 0x900,
+			.flags	= IORESOURCE_MEM
+		}
+	},
+};
 
 static struct platform_device sysconf_device = {
 	.name		= "sysconf",
@@ -804,6 +838,28 @@ static struct platform_device stpio_devices[] = {
 	STPIO_DEVICE(6, 0xfd026000, evt2irq(0x1000)),
 };
 
+static struct platform_device stx7111_temp_device = {
+	.name			= "stm-temp",
+	.id			= -1,
+	.dev.platform_data	= &(struct plat_stm_temp_data) {
+		.name = "STx7111 chip temperature",
+		.pdn = { SYS_CFG, 41, 4, 4 },
+		.dcorrect = { SYS_CFG, 41, 5, 9 },
+		.overflow = { SYS_STA, 12, 8, 8 },
+		.data = { SYS_STA, 12, 10, 16 },
+	},
+};
+
+static struct platform_device emi = STEMI();
+
+static struct platform_device stx7111_lpc =
+	STLPC_DEVICE(0xfd008000, ILC_EXT_IRQ(7), IRQ_TYPE_EDGE_FALLING,
+			0, 1, "CLKB_LPC");
+
+
+
+/* Early devices initialization ------------------------------------------- */
+
 /* Initialise devices which are required early in the boot process. */
 void __init stx7111_early_device_init(void)
 {
@@ -829,67 +885,26 @@ void __init stx7111_early_device_init(void)
 	disable_hlt();
 }
 
-static void __init pio_late_setup(void)
-{
-	int i;
-	struct platform_device *pdev = stpio_devices;
 
-	for (i=0; i<ARRAY_SIZE(stpio_devices); i++,pdev++) {
-		platform_device_register(pdev);
-	}
-}
 
-/* Other devices ----------------------------------------------------------- */
-
-static struct platform_device ilc3_device = {
-	.name		= "ilc3",
-	.id		= -1,
-	.num_resources	= 1,
-	.resource	= (struct resource[]) {
-		{
-			.start	= 0xfd000000,
-			.end	= 0xfd000000 + 0x900,
-			.flags	= IORESOURCE_MEM
-		}
-	},
-};
-
-static struct platform_device stx7111_temp_device = {
-	.name			= "stm-temp",
-	.id			= -1,
-	.dev.platform_data	= &(struct plat_stm_temp_data) {
-		.name = "STx7111 chip temperature",
-		.pdn = { SYS_CFG, 41, 4, 4 },
-		.dcorrect = { SYS_CFG, 41, 5, 9 },
-		.overflow = { SYS_STA, 12, 8, 8 },
-		.data = { SYS_STA, 12, 10, 16 },
-	},
-};
-
-/* Pre-arch initialisation ------------------------------------------------- */
+/* Pre-arch initialisation ------------------------------------------------ */
 
 static int __init stx7111_postcore_setup(void)
 {
+	int i;
+
 	emi_init(0, 0xfe700000);
+
+	for (i = 0; i < ARRAY_SIZE(stpio_devices); i++)
+		platform_device_register(&stpio_devices[i]);
 
 	return 0;
 }
 postcore_initcall(stx7111_postcore_setup);
 
-/* Late resources ---------------------------------------------------------- */
 
-static int __init stx7111_subsys_setup(void)
-{
-	/* we need to do PIO setup before module init, because some
-	 * drivers (eg gpio-keys) require that the interrupts
-	 * are available. */
-	pio_late_setup();
 
-	return 0;
-}
-subsys_initcall(stx7111_subsys_setup);
-
-static struct platform_device emi = STEMI();
+/* Late resources --------------------------------------------------------- */
 
 static struct platform_device *stx7111_devices[] __initdata = {
 	&stx7111_fdma_devices[0],
@@ -901,6 +916,7 @@ static struct platform_device *stx7111_devices[] __initdata = {
 	&devrandom_rng_device,
 	&stx7111_temp_device,
 	&emi,
+	&stx7111_lpc,
 };
 
 #include "./platform-pm-stx7111.c"
@@ -922,9 +938,7 @@ enum {
 
 	/* interrupt sources */
 	IRL0, IRL1, IRL2, IRL3, /* only IRLM mode described here */
-	TMU0, TMU1, TMU2_TUNI, TMU2_TICPI,
-	WDT,
-	HUDI,
+	TMU0, TMU1, TMU2, WDT, HUDI,
 
 	PCI_DEV0, PCI_DEV1, PCI_DEV2, PCI_DEV3,		/* Group 0 */
 	I2S2SPDIF1, I2S2SPDIF2, I2S2SPDIF3,
@@ -952,7 +966,6 @@ enum {
 	ICAM3_KTE, ICAM3, KEY_SCANNER, MES_LMI_SYS,	/* Group 16 */
 
 	/* interrupt groups */
-	TMU2, RTC,
 	GROUP0_1, GROUP0_2, GROUP1, GROUP2, GROUP3,
 	GROUP4, GROUP5, GROUP6, GROUP7,
 	GROUP8, GROUP9, GROUP10, GROUP11,
@@ -962,7 +975,7 @@ enum {
 
 static struct intc_vect vectors[] = {
 	INTC_VECT(TMU0, 0x400), INTC_VECT(TMU1, 0x420),
-	INTC_VECT(TMU2_TUNI, 0x440), INTC_VECT(TMU2_TICPI, 0x460),
+	INTC_VECT(TMU2, 0x440), INTC_VECT(TMU2, 0x460),
 	INTC_VECT(WDT, 0x560),
 	INTC_VECT(HUDI, 0x600),
 
@@ -1010,8 +1023,6 @@ static struct intc_vect vectors[] = {
 };
 
 static struct intc_group groups[] = {
-	INTC_GROUP(TMU2, TMU2_TUNI, TMU2_TICPI),
-
 	/* PCI_DEV0 is not grouped */
 	INTC_GROUP(GROUP0_1, PCI_DEV1, PCI_DEV2, PCI_DEV3,
 		   I2S2SPDIF1),
@@ -1037,36 +1048,6 @@ static struct intc_group groups[] = {
 		   CRIPTO_SIG_CHK),
 	INTC_GROUP(GROUP15, OHCI, EHCI, DCS1, BDISP_CQ),
 	INTC_GROUP(GROUP16, ICAM3_KTE, ICAM3, KEY_SCANNER, MES_LMI_SYS),
-};
-
-static struct intc_prio priorities[] = {
-/* INTC */
-	INTC_PRIO(RTC,        4),
-	INTC_PRIO(TMU2,       4),
-	INTC_PRIO(TMU1,      15),
-	INTC_PRIO(TMU0,       1),
-	INTC_PRIO(WDT,       15),
-	INTC_PRIO(HUDI,      15),
-	/* INTC_PRIO(SCIF,       7), */
-/* INTC2 */
-	INTC_PRIO(PCI_DEV0,  12),
-	INTC_PRIO(GROUP0_1,  12),
-	INTC_PRIO(GROUP0_2,   7),
-	INTC_PRIO(GROUP1,     6),
-	INTC_PRIO(GROUP2,     7),
-	INTC_PRIO(GROUP3,     7),
-	INTC_PRIO(GROUP4,     7),
-	INTC_PRIO(GROUP5,     7),
-	INTC_PRIO(GROUP6,     8),
-	INTC_PRIO(GROUP7,    12),
-	INTC_PRIO(GROUP8,    10),
-	INTC_PRIO(GROUP9,    11),
-	INTC_PRIO(GROUP10,   12),
-	INTC_PRIO(GROUP11,   13),
-	INTC_PRIO(GROUP12,    9),
-	INTC_PRIO(GROUP13,    9),
-	INTC_PRIO(GROUP15,    9),
-	INTC_PRIO(GROUP15,    7),
 };
 
 static struct intc_prio_reg prio_registers[] = {
@@ -1113,7 +1094,7 @@ static struct intc_mask_reg mask_registers[] = {
 };
 
 static DECLARE_INTC_DESC(intc_desc, "stx7111", vectors, groups,
-			 priorities, mask_registers, prio_registers, NULL);
+			 mask_registers, prio_registers, NULL);
 
 #define INTC_ICR	0xffd00000UL
 #define INTC_ICR_IRLM   (1<<7)

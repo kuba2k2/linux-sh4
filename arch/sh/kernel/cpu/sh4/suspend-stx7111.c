@@ -23,41 +23,29 @@
 #include <asm/pm.h>
 #include <asm/irq-ilc.h>
 
-#include "./soc-stx7111.h"
+#include "soc-stx7111.h"
 
-#define _SYS_STA4			(5)
-#define _SYS_STA4_MASK			(6)
-#define _SYS_STA3			(11)
-#define _SYS_STA3_MASK			(12)
-#define _SYS_STA3_VALUE			(13)
-
-#define _SYS_CFG11			(7)
-#define _SYS_CFG11_MASK			(8)
-
-#define _SYS_CFG38			(9)
-#define _SYS_CFG38_MASK			(10)
+#define _SYS_STA(x) 		(0x8 + (x) * 0x4)
+#define _SYS_CFG(x)		(0x100 + (x) * 0x4)
 
 /* *************************
  * STANDBY INSTRUCTION TABLE
  * *************************
  */
-#ifdef CONFIG_PM_DEBUG
 static unsigned long stx7111_standby_table[] __cacheline_aligned = {
 /* 1. Move all the clock on OSC */
 CLK_POKE(CKGA_CLKOPSRC_SWITCH_CFG(0x0), 0x0),
-CLK_POKE(CKGA_OSC_DIV_CFG(5), 29), /* clk_ic_if_100 @ 1 MHz to be safe for lirc */
+CLK_POKE(CKGA_OSC_DIV_CFG(5), 29), /* clk_ic_if_100 @ 1 MHz safe for lirc */
 
-IMMEDIATE_DEST(0x1f),
 /* reduces the st40 frequency */
-CLK_STORE(CKGA_OSC_DIV_CFG(4)),
+CLK_POKE(CKGA_OSC_DIV_CFG(4), 0x1f),
 /* reduces the clk_STNoc_ic */
-CLK_STORE(CKGA_OSC_DIV_CFG(0x0)),
+CLK_POKE(CKGA_OSC_DIV_CFG(0x0), 0x1f),
 
  /* END. */
 _END(),
 
-IMMEDIATE_DEST(0x10000),
-CLK_STORE(CKGA_PLL0LS_DIV_CFG(4)),
+CLK_POKE(CKGA_PLL0LS_DIV_CFG(4), 0),
 DATA_LOAD(0x0),
 CLK_STORE(CKGA_CLKOPSRC_SWITCH_CFG(0x0)),
 DATA_LOAD(0x1),
@@ -68,7 +56,6 @@ CLK_STORE(CKGA_OSC_DIV_CFG(5)),
  /* END. */
 _END()
 };
-#endif
 
 /* *********************
  * MEM INSTRUCTION TABLE
@@ -76,23 +63,28 @@ _END()
  */
 static unsigned long stx7111_mem_table[] __cacheline_aligned = {
 /* 1. Enables the DDR self refresh mode */
-DATA_OR_LONG(_SYS_CFG38, _SYS_CFG38_MASK),
+SYS_OR_LONG(_SYS_CFG(38), (1 << 20)),
 /* waits until the ack bit is zero */
-DATA_WHILE_NEQ(_SYS_STA4, _SYS_STA4_MASK, _SYS_STA4_MASK),
+SYS_WHILE_NEQ(_SYS_STA(4), 1, 1),
+
+/* Disable the analogue input buffers of the pads */
+SYS_OR_LONG(_SYS_CFG(12), (1 << 10)),
+/* Disable the clock output */
+SYS_AND_LONG(_SYS_CFG(4), ~(1 << 2)),
 /* 1.1 Turn-off the ClockGenD */
-DATA_OR_LONG(_SYS_CFG11, _SYS_CFG11_MASK),
+SYS_OR_LONG(_SYS_CFG(11), (1 << 12)),
+/* wait clock gen lock */
+SYS_WHILE_NEQ(_SYS_STA(3), 1, 1),
 
-IMMEDIATE_DEST(0x1f),
-CLK_STORE(CKGA_OSC_DIV_CFG(4)),   /* reduces the st40 frequency */
-CLK_STORE(CKGA_OSC_DIV_CFG(17)),  /* reduces the clk_ic_if_200  */
-CLK_STORE(CKGA_OSC_DIV_CFG(0x0)), /* reduces the clk_STNoc_ic   */
+CLK_POKE(CKGA_OSC_DIV_CFG(4), 0x1f),   /* reduces the st40 frequency */
+CLK_POKE(CKGA_OSC_DIV_CFG(17), 0x1f),  /* reduces the clk_ic_if_200  */
+CLK_POKE(CKGA_OSC_DIV_CFG(0x0), 0x1f), /* reduces the clk_STNoc_ic   */
 
-CLK_POKE(CKGA_OSC_DIV_CFG(5), 29), /* clk_ic_if_100 @ 1 MHz to be safe for lirc */
+CLK_POKE(CKGA_OSC_DIV_CFG(5), 29), /* clk_ic_if_100 @ 1 MHz safe for lirc */
 
 /* 2. Move all the clock on OSC */
-IMMEDIATE_DEST(0x0),
-CLK_STORE(CKGA_CLKOPSRC_SWITCH_CFG(0x0)),
-CLK_STORE(CKGA_CLKOPSRC_SWITCH_CFG(0x1)),
+CLK_POKE(CKGA_CLKOPSRC_SWITCH_CFG(0x0), 0),
+CLK_POKE(CKGA_CLKOPSRC_SWITCH_CFG(0x1), 0),
 
 /* PLLs in power down */
 CLK_OR_LONG(CKGA_POWER_CFG, 0x3),
@@ -105,20 +97,24 @@ CLK_AND_LONG(CKGA_POWER_CFG, ~3),
 CLK_WHILE_NEQ(CKGA_PLL0_CFG, CKGA_PLL0_CFG_LOCK, CKGA_PLL0_CFG_LOCK),
 CLK_WHILE_NEQ(CKGA_PLL1_CFG, CKGA_PLL1_CFG_LOCK, CKGA_PLL1_CFG_LOCK),
 
+
+SYS_AND_LONG(_SYS_CFG(12), ~(1 << 10)),
 /* 1. Turn-on the LMI ClocksGenD */
-DATA_AND_NOT_LONG(_SYS_CFG11, _SYS_CFG11_MASK),
+SYS_AND_LONG(_SYS_CFG(11), ~(1 << 12)),
 /* Wait LMI ClocksGenD lock */
-DATA_WHILE_NEQ(_SYS_STA3, _SYS_STA3_MASK, _SYS_STA3_VALUE),
+SYS_WHILE_NEQ(_SYS_STA(3), 1, 0),
 
+/* Enable clock ouput */
+SYS_OR_LONG(_SYS_CFG(4), (1 << 2)),
+/* Reset LMI Pad logic */
+SYS_OR_LONG(_SYS_CFG(11), (1 << 27)),
 /* 2. Disables the DDR self refresh mode */
-DATA_AND_NOT_LONG(_SYS_CFG38, _SYS_CFG38_MASK),
+SYS_AND_LONG(_SYS_CFG(38), ~(1 << 20)),
 /* waits until the ack bit is zero */
-DATA_WHILE_EQ(_SYS_STA4, _SYS_STA4_MASK, _SYS_STA4_MASK),
+SYS_WHILE_NEQ(_SYS_STA(4), 1, 0),
 
-
-IMMEDIATE_DEST(0x10000),
 /* 3. Restore the previous clocks setting */
-CLK_STORE(CKGA_OSC_DIV_CFG(4)),
+CLK_POKE(CKGA_OSC_DIV_CFG(4), 0),
 DATA_LOAD(0x0),
 CLK_STORE(CKGA_CLKOPSRC_SWITCH_CFG(0x0)),
 DATA_LOAD(0x1),
@@ -136,11 +132,10 @@ _DELAY(),
 _END()
 };
 
-static unsigned long stx7111_wrt_table[16] __cacheline_aligned;
+static unsigned long stx7111_wrt_table[5] __cacheline_aligned;
 
 static int stx7111_suspend_prepare(suspend_state_t state)
 {
-#ifdef CONFIG_PM_DEBUG
 	if (state == PM_SUSPEND_STANDBY) {
 		stx7111_wrt_table[0] = /* swith config */
 		   ioread32(CLOCKGENA_BASE_ADDR + CKGA_CLKOPSRC_SWITCH_CFG(0));
@@ -148,9 +143,7 @@ static int stx7111_suspend_prepare(suspend_state_t state)
 		    ioread32(CLOCKGENA_BASE_ADDR + CKGA_OSC_DIV_CFG(0));
 		stx7111_wrt_table[2] = /* clk_ic_if_100 */
 		    ioread32(CLOCKGENA_BASE_ADDR + CKGA_OSC_DIV_CFG(5));
-	} else
-#endif
-	{
+	} else {
 		stx7111_wrt_table[0] = /* swith config */
 		   ioread32(CLOCKGENA_BASE_ADDR + CKGA_CLKOPSRC_SWITCH_CFG(0));
 		stx7111_wrt_table[1] = /* swith config 1 */
@@ -165,24 +158,27 @@ static int stx7111_suspend_prepare(suspend_state_t state)
 	return 0;
 }
 
-static unsigned long stx7111_iomem[2] __cacheline_aligned = {
+static unsigned long stx7111_iomem[] __cacheline_aligned = {
 		stx7111_wrt_table,
-		CLOCKGENA_BASE_ADDR};
+		CLOCKGENA_BASE_ADDR,
+		0,	/* clock gen B unused */
+		SYSCONF_BASE_ADDR
+};
 
 static int stx7111_evttoirq(unsigned long evt)
 {
-	return evt2irq(evt);
+	return ((evt < 0x400) ? ilc2irq(evt) : evt2irq(evt));
 }
 
-static struct sh4_suspend_t st40data __cacheline_aligned = {
+static struct sh4_suspend_t stx7111_suspend __cacheline_aligned = {
 	.iobase = stx7111_iomem,
 	.ops.prepare = stx7111_suspend_prepare,
 	.evt_to_irq = stx7111_evttoirq,
-#ifdef CONFIG_PM_DEBUG
+
 	.stby_tbl = (unsigned long)stx7111_standby_table,
 	.stby_size = DIV_ROUND_UP(ARRAY_SIZE(stx7111_standby_table) *
 			sizeof(long), L1_CACHE_BYTES),
-#endif
+
 	.mem_tbl = (unsigned long)stx7111_mem_table,
 	.mem_size = DIV_ROUND_UP(ARRAY_SIZE(stx7111_mem_table) * sizeof(long),
 			L1_CACHE_BYTES),
@@ -199,23 +195,16 @@ static int __init suspend_platform_setup()
 	iowrite32(0xc, CLOCKGENA_BASE_ADDR + CKGA_CLKOBS_MUX1_CFG);
 #endif
 
-	sc = sysconf_claim(SYS_CFG, 38, 20, 20, "pm");
-	stx7111_wrt_table[_SYS_CFG38]      = (unsigned long)sysconf_address(sc);
-	stx7111_wrt_table[_SYS_CFG38_MASK] = sysconf_mask(sc);
-
-	sc = sysconf_claim(SYS_CFG, 11, 12, 12, "pm");
-	stx7111_wrt_table[_SYS_CFG11]      = (unsigned long)sysconf_address(sc);
-	stx7111_wrt_table[_SYS_CFG11_MASK] = sysconf_mask(sc);
-
 	sc = sysconf_claim(SYS_STA, 4, 0, 0, "pm");
-	stx7111_wrt_table[_SYS_STA4]      = (unsigned long)sysconf_address(sc);
-	stx7111_wrt_table[_SYS_STA4_MASK] = sysconf_mask(sc);
-
 	sc = sysconf_claim(SYS_STA, 3, 0, 0, "pm");
-	stx7111_wrt_table[_SYS_STA3] = (unsigned long)sysconf_address(sc);
-	stx7111_wrt_table[_SYS_STA3_MASK] = sysconf_mask(sc);
-	stx7111_wrt_table[_SYS_STA3_VALUE] = 0;
-	return sh4_suspend_register(&st40data);
+	sc = sysconf_claim(SYS_CFG, 4, 2, 2, "pm");
+	sc = sysconf_claim(SYS_CFG, 11, 12, 12, "pm");
+	sc = sysconf_claim(SYS_CFG, 11, 27, 27, "pm");
+	sc = sysconf_claim(SYS_CFG, 12, 10, 10, "pm");
+	sc = sysconf_claim(SYS_CFG, 38, 20, 20, "pm");
+
+
+	return sh4_suspend_register(&stx7111_suspend);
 }
 
 late_initcall(suspend_platform_setup);

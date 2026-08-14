@@ -38,7 +38,6 @@ extern void __iomem *clkgena_base;
  * STANDBY INSTRUCTION TABLE
  * *************************
  */
-#ifdef CONFIG_PM_DEBUG
 static unsigned long stb7100_standby_table[] __cacheline_aligned = {
 /* 1. PLL0 at the minimum frequency */
 	/* Unlock the clocks */
@@ -92,7 +91,7 @@ CLK_POKE(CLKA_LOCK, 0x0),
 /* END. */
 _END()
 };
-#endif
+
 /* *********************
  * MEM INSTRUCTION TABLE
  * *********************
@@ -214,11 +213,11 @@ static struct sh4_suspend_t st40data __cacheline_aligned = {
 	.iobase = stb7100_iomem,
 	.ops.prepare = stb7100_suspend_prepare,
 	.evt_to_irq = stb7100_evttoirq,
-#ifdef CONFIG_PM_DEBUG
+
 	.stby_tbl = (unsigned long)stb7100_standby_table,
 	.stby_size = DIV_ROUND_UP(ARRAY_SIZE(stb7100_standby_table) *
 			sizeof(long), L1_CACHE_BYTES),
-#endif
+
 	.mem_tbl = (unsigned long)stb7100_mem_table,
 	.mem_size = DIV_ROUND_UP(ARRAY_SIZE(stb7100_mem_table) * sizeof(long),
 			L1_CACHE_BYTES),

@@ -56,7 +56,7 @@ config SND_STM_DEBUG_LEVEL
 		/sys/module/snd_stm/parameter/debug_component_name (or
 		use module/kernel command line parameter ;-)...
 
-config SND_STM_STX710X
+config SND_STM_STX7100
 	tristate "STx7100 and STx7109 support"
 	depends on SND_STM
 	default y if CPU_SUBTYPE_STB7100
@@ -64,14 +64,14 @@ config SND_STM_STX710X
 		Select this to get ALSA driver for STx7100 and STx7109 chips.
 
 		If you compile this driver as a module, it will be
-		called snd-stm-stx710x.ko
+		called snd-stm-stx7100.ko
 
 config SND_STM_STX7105
-	tristate "STx7105 support"
+	tristate "STx7105 and STx7106 support"
 	depends on SND_STM
 	default y if CPU_SUBTYPE_STX7105
 	help
-		Select this to get ALSA driver for STx7105 chip.
+		Select this to get ALSA driver for STx7105 and STx7106 chips.
 
 		If you compile this driver as a module, it will be
 		called snd-stm-stx7105.ko

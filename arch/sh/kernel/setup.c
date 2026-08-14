@@ -29,7 +29,6 @@
 #include <asm/sections.h>
 #include <asm/irq.h>
 #include <asm/setup.h>
-#include <asm/clock.h>
 #include <asm/mmu_context.h>
 
 /*
@@ -188,8 +187,8 @@ void __init setup_bootmem_allocator(unsigned long free_pfn)
 		/* STSDK - FAE/STAPIREF_COMPAT - Fix to use u-boot */
                 /* INITRD_START was originally the offset from the start of RAM */
                 /* but is redefined to be the offset from a page below the zero page */
-		unsigned long initrd_start_phys = INITRD_START;
-		initrd_start_phys += __MEMORY_START;
+		unsigned long initrd_start_phys = 
+                       virt_to_phys(INITRD_START + PARAM - PAGE_SIZE);
 
 		if (initrd_start_phys + INITRD_SIZE <= PFN_PHYS(max_low_pfn)) {
 			reserve_bootmem(initrd_start_phys, INITRD_SIZE);
@@ -330,9 +329,11 @@ static const char *cpu_name[] = {
 	[CPU_SH7750S]	= "SH7750S",	[CPU_SH7750R]	= "SH7750R",
 	[CPU_SH7751]	= "SH7751",	[CPU_SH7751R]	= "SH7751R",
 	[CPU_SH7760]	= "SH7760",
+	[CPU_FLI7510]	= "Freeman 510",
 	[CPU_ST40RA]	= "ST40RA",	[CPU_ST40GX1]	= "ST40GX1",
-	[CPU_STX5197]	= "STx5197",
+	[CPU_STX5197]	= "STx5197",	[CPU_STX5206]	= "STx5206",
 	[CPU_STB7100]	= "STb7100",	[CPU_STX7105]	= "STx7105",
+	[CPU_STX7106]	= "STx7106",	[CPU_STX7108]	= "STx7108",
 	[CPU_STB7109]	= "STb7109",
 	[CPU_STX7111]	= "STx7111",	[CPU_STX7141]	= "STx7141",
 	[CPU_STX7200]	= "STx7200",

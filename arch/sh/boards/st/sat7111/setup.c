@@ -244,7 +244,7 @@ static struct mtd_partition nand_partitions[] = {
 	},
 };
 
-static struct nand_config_data sat7111_nand_config = {
+static struct plat_stmnand_data sat7111_nand_config = {
 	.emi_bank		= 0,
 	.emi_withinbankoffset	= 0,
 
@@ -259,6 +259,8 @@ static struct nand_config_data sat7111_nand_config = {
 		.wr_cycle_time	= 40,
 		.wr_oee_start	= 0,
 		.wr_oee_end	= 10,
+
+		.wait_active_low = 0,
 	},
 
 	.chip_delay		= 40,		/* time in us */

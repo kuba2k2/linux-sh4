@@ -30,6 +30,8 @@ obj-$(CONFIG_SH7705_CACHE_32KB)	+= pg-sh7705.o
 endif
 endif
 
+obj-$(CONFIG_STM_L2_CACHE)	+= stm-l2-cache.o stm-l2-helper.o
+
 obj-$(CONFIG_HUGETLB_PAGE)	+= hugetlbpage.o
 obj-$(CONFIG_32BIT)		+= pmb.o
 obj-$(CONFIG_NUMA)		+= numa.o

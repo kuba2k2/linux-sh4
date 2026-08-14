@@ -40,7 +40,6 @@
  * STANDBY INSTRUCTION TABLE
  * *************************
  */
-#ifdef CONFIG_PM_DEBUG
 static unsigned long stx7200_standby_table[] __cacheline_aligned = {
 /* Down scale the GenA.Pll0 and GenA.Pll2*/
 CLK_OR_LONG(CLKA_PLL0, CLKA_PLL0_BYPASS),
@@ -89,7 +88,6 @@ _DELAY(),
 /* END. */
 _END()
 };
-#endif
 
 /* *********************
  * MEM INSTRUCTION TABLE
@@ -184,15 +182,12 @@ static unsigned long stx7200_wrt_table[16] __cacheline_aligned;
 
 static int stx7200_suspend_prepare(suspend_state_t state)
 {
-#ifdef CONFIG_PM_DEBUG
 	if (state == PM_SUSPEND_STANDBY) {
 		stx7200_wrt_table[0] =
 			readl(CLOCKGEN_BASE_ADDR + CLKA_PLL0) & 0x7ffff;
 		stx7200_wrt_table[1] =
 			readl(CLOCKGEN_BASE_ADDR + CLKA_PLL2) & 0x7ffff;
-	} else
-#endif
-	{
+	} else {
 		stx7200_wrt_table[0] =
 			readl(CLOCKGEN_BASE_ADDR + CLKA_PLL0) & 0x7ffff;
 		stx7200_wrt_table[1] =
@@ -217,11 +212,11 @@ static struct sh4_suspend_t st40data __cacheline_aligned = {
 	.iobase = stx7200_iomem,
 	.ops.prepare = stx7200_suspend_prepare,
 	.evt_to_irq = stx7200_evttoirq,
-#ifdef CONFIG_PM_DEBUG
+
 	.stby_tbl = (unsigned long)stx7200_standby_table,
 	.stby_size = DIV_ROUND_UP(ARRAY_SIZE(stx7200_standby_table) *
 			sizeof(long), L1_CACHE_BYTES),
-#endif
+
 	.mem_tbl = (unsigned long)stx7200_mem_table,
 	.mem_size = DIV_ROUND_UP(ARRAY_SIZE(stx7200_mem_table) * sizeof(long),
 			L1_CACHE_BYTES),

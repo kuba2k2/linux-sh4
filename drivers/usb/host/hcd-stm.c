@@ -14,8 +14,10 @@
 #include <linux/stm/pm.h>
 #include <linux/delay.h>
 #include <linux/usb.h>
+#include <linux/suspend.h>
 #include "../core/hcd.h"
-#include "./hcd-stm.h"
+#include "hcd-stm.h"
+//#include "ehci.h"
 
 #undef dgb_print
 
@@ -25,6 +27,26 @@
 #else
 #define dgb_print(fmt, args...)
 #endif
+
+int system_wide_suspend;
+
+static int stm_usb_wide_suspend_notify(struct notifier_block *nfb,
+                                        unsigned long action,
+                                        void *ignored)
+{
+	dgb_print("\n");
+	switch (action) {
+	case PM_SUSPEND_PREPARE:
+	case PM_HIBERNATION_PREPARE:
+		system_wide_suspend = 1;
+		break;
+	case PM_POST_SUSPEND:
+	case PM_POST_HIBERNATION:
+		system_wide_suspend = 0;
+		break;
+	}
+	return NOTIFY_DONE;
+}
 
 static int st_usb_boot(struct platform_device *pdev)
 {
@@ -101,9 +123,11 @@ static int st_usb_remove(struct platform_device *pdev)
 	platform_pm_pwdn_req(pdev, HOST_PM | PHY_PM, 0);
 	platform_pm_pwdn_ack(pdev, HOST_PM | PHY_PM, 0);
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 2);
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "wrapper");
+	BUG_ON(!res);
 	devm_release_mem_region(res->start, res->end - res->start);
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 3);
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "protocol");
+	BUG_ON(!res);
 	devm_release_mem_region(res->start, res->end - res->start);
 
 	if (dr_data->ehci_device)
@@ -163,7 +187,7 @@ static int st_usb_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, dr_data);
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 2);
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "wrapper");
 	if (!res) {
 		ret = -ENXIO;
 		goto err_0;
@@ -180,7 +204,7 @@ static int st_usb_probe(struct platform_device *pdev)
 		ret = -EFAULT;
 		goto err_1;
 	}
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 3);
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "protocol");
 	if (!res) {
 		ret = -ENXIO;
 		goto err_2;
@@ -199,8 +223,8 @@ static int st_usb_probe(struct platform_device *pdev)
 	}
 	st_usb_boot(pdev);
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 0); /* ehci iomem */
-	if (res->start) {
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ehci");
+	if (res) {
 		dr_data->ehci_device = stm_usb_device_create("stm-ehci",
 			pdev->id, pdev);
 		if (IS_ERR(dr_data->ehci_device)) {
@@ -209,8 +233,8 @@ static int st_usb_probe(struct platform_device *pdev)
 		}
 	}
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 1); /* ohci iomem */
-	if (res->start) {
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ohci");
+	if (res) {
 		dr_data->ohci_device =
 			stm_usb_device_create("stm-ohci", pdev->id, pdev);
 		if (IS_ERR(dr_data->ohci_device)) {
@@ -220,17 +244,20 @@ static int st_usb_probe(struct platform_device *pdev)
 			goto err_4;
 		}
 	}
+
 	return ret;
 
 err_4:
 	devm_iounmap(dev, dr_data->ahb2stbus_protocol_base);
 err_3:
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 3);
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "protocol");
+	BUG_ON(!res);
 	devm_release_mem_region(res->start, res->end - res->start);
 err_2:
 	devm_iounmap(dev, dr_data->ahb2stbus_wrapper_glue_base);
 err_1:
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 3);
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "wrapper");
+	BUG_ON(!res);
 	devm_release_mem_region(res->start, res->end - res->start);
 err_0:
 	kfree(dr_data);
@@ -251,7 +278,23 @@ static int st_usb_suspend(struct platform_device *pdev, pm_message_t state)
 	void *wrapper_base = dr_data->ahb2stbus_wrapper_glue_base;
 	void *protocol_base = dr_data->ahb2stbus_protocol_base;
 	long reg;
-	dgb_print("\n");
+
+	if (dr_data->suspend_counter++ != 0)
+		return 0; /* usb already suspended */
+
+	/* suspend all the Root-Hub */
+	if (!system_wide_suspend) {
+
+		#if defined(CONFIG_USB_EHCI_HCD) || defined(CONFIG_USB_EHCI_HCD_MODULE)
+		if (dr_data->ehci_device)
+			stm_ehci_hcd_unregister(dr_data->ehci_device);
+#endif
+
+#if defined(CONFIG_USB_OHCI_HCD) || defined(CONFIG_USB_OHCI_HCD_MODULE)
+		if (dr_data->ohci_device)
+			stm_ohci_hcd_unregister(dr_data->ohci_device);
+#endif
+	}
 
 	if (pl_data->flags & USB_FLAGS_STRAP_PLL) {
 		/* PLL turned off */
@@ -272,16 +315,43 @@ static int st_usb_suspend(struct platform_device *pdev, pm_message_t state)
 
 	platform_pm_pwdn_req(pdev, HOST_PM | PHY_PM, 1);
 	platform_pm_pwdn_ack(pdev, HOST_PM | PHY_PM, 1);
+
 	return 0;
 }
+
 static int st_usb_resume(struct platform_device *pdev)
 {
-	dgb_print("\n");
+	struct drv_usb_data *dr_data = platform_get_drvdata(pdev);
+
+	if (--dr_data->suspend_counter != 0) {
+		dgb_print("%s.%d still suspended\n",
+			pdev->name, pdev->id);
+		return -EINVAL; /* still suspended */
+	}
+
+	dgb_print("suspend_counter = %d\n", dr_data->suspend_counter);
+
+	mdelay(50);
 	platform_pm_pwdn_req(pdev, HOST_PM | PHY_PM, 0);
 	platform_pm_pwdn_ack(pdev, HOST_PM | PHY_PM, 0);
 	st_usb_boot(pdev);
+
+	if (!system_wide_suspend) {
+
+		#if defined(CONFIG_USB_EHCI_HCD) || defined(CONFIG_USB_EHCI_HCD_MODULE)
+		if (dr_data->ehci_device)
+			stm_ehci_hcd_register(dr_data->ehci_device);
+#endif
+
+#if defined(CONFIG_USB_OHCI_HCD) || defined(CONFIG_USB_OHCI_HCD_MODULE)
+		if (dr_data->ohci_device)
+			stm_ohci_hcd_register(dr_data->ohci_device);
+#endif
+
+	}
 	return 0;
 }
+
 #else
 #define st_usb_suspend	NULL
 #define st_usb_resume	NULL
@@ -299,6 +369,7 @@ static struct platform_driver st_usb_driver = {
 
 static int __init st_usb_init(void)
 {
+	pm_notifier(stm_usb_wide_suspend_notify, 0);
 	return platform_driver_register(&st_usb_driver);
 }
 

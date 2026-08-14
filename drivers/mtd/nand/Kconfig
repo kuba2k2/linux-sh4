@@ -286,7 +286,9 @@ config MTD_NAND_STM_EMI
        depends on (CPU_SUBTYPE_STX7111 || \
        	       	  	CPU_SUBTYPE_STX7200 || \
 			CPU_SUBTYPE_STX7105 || \
-			CPU_SUBTYPE_STX7141)
+			CPU_SUBTYPE_STX7141 || \
+			CPU_SUBTYPE_FLI7510 || \
+			CPU_SUBTYPE_STX7111)
        help
          Enables the STMicroelectronics NAND driver for platforms in which the
          device is connected via an EMI bank.
@@ -325,11 +327,22 @@ endchoice
 
 config MTD_NAND_STM_FLEX
        tristate "STMicroelectronics: H/W FLEX Controller"
-       depends on CPU_SUBTYPE_STX7200 || CPU_SUBTYPE_STX7105 
+       depends on (CPU_SUBTYPE_STX7200 || \
+  		   CPU_SUBTYPE_STX7105 || \
+		   CPU_SUBTYPE_FLI7510 || \
+		   CPU_SUBTYPE_STX7111)	
        help
          Enables the STMicroelectronics NAND Controller operating in FLEX mode.
          This driver is required to access NAND devices when boot-from-NAND is
          enabled.
+
+config STM_NAND_FLEX_CACHED
+       depends on EXPERIMENTAL
+       depends on MTD_NAND_STM_FLEX
+       bool "Cached Transfers [EXPERIMENTAL]"
+       help
+	  Perform page transers via the cache-line.  Reduces the impact of STBus
+	  latencies at the expence of an incresed IRQ latency.
 
 config STM_NAND_FLEX_BOOTMODESUPPORT
         bool "Enable support for boot mode ECC"

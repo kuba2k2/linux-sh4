@@ -45,7 +45,6 @@
 #include <linux/types.h>
 #include <linux/pci.h>
 
-#define	DEBUG
 #ifdef	DEBUG
 #define	DBG(x...)	printk(x)
 #else

@@ -130,11 +130,27 @@ static inline u32 __pci_csr_read(u32 addr, u32 cmd)
 static inline u32 pci_csr_read(u32 addr, u32 cmd)
 {
 	unsigned long flags;
-	u32 val;
+	u32 val, err;
 
 	spin_lock_irqsave(&stm_pci_io_lock, flags);
 
 	val = __pci_csr_read(addr, cmd);
+
+	/* When transaction fails (eg. no device case) the controller
+	 * sets the error condition... Let's clear it here, before
+	 * everything panics... */
+	err = readl(ahb_pci + PCI_CSR_PCI_ERROR);
+	if (err) {
+		pr_debug("stm_pci: CSR reported PCI error 0x%x - "
+				"cleared now...\n", err);
+		writel(err, ahb_pci + PCI_CSR_PCI_ERROR);
+		/* Read back... */
+		err = readl(ahb_pci + PCI_CSR_PCI_ERROR);
+		/* Should be zero now... */
+		BUG_ON(err);
+		/* The "read" value is 0xf..f */
+		val = ~0;
+	}
 
 	spin_unlock_irqrestore(&stm_pci_io_lock, flags);
 
@@ -363,39 +379,69 @@ string_out_func(16, w)
 string_out_func(32, l)
 
 
-static void __iomem __devinit *plat_ioremap_region(struct platform_device *pdev, int region)
+static void __iomem __devinit *plat_ioremap_region(struct platform_device *pdev,
+		char *name)
 {
 	struct resource *res;
 	unsigned long size;
 	void __iomem *p;
 
-	res = platform_get_resource(pdev, IORESOURCE_MEM, region);
-	if(res == NULL) return NULL;
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
+	if (res == NULL)
+		return NULL;
 
 	size = res->end - res->start + 1;
 
-	if(!devm_request_mem_region(&pdev->dev, res->start, size, res->name))  return NULL;
+	if (!devm_request_mem_region(&pdev->dev, res->start, size, name))
+		return NULL;
 
 	p = devm_ioremap_nocache(&pdev->dev,res->start,size);
 
-	if(p == NULL) printk(KERN_ERR "pci-stm: Failed to map address 0x%08lx\n", (unsigned long)res->start);
+	if (p == NULL)
+		printk(KERN_ERR "pci-stm: Failed to map address 0x%08x\n",
+				res->start);
 
 	return p;
 }
 
-static irqreturn_t pci_stm_serr_irq(int irq, void *data)
+static irqreturn_t pci_stm_dma_irq(int irq, void *data)
 {
-	panic("pci_stm: SERR INTERRUPT RAISED\n");
+	printk(KERN_WARNING "pci_stm: PCI_BRIDGE_INT_DMA_STATUS = 0x%08x\n",
+			readl(emiss + PCI_BRIDGE_INT_DMA_STATUS));
+	printk(KERN_WARNING "pci_stm: Transaction with no associated "
+			"function\n");
+
+	writel(~0, emiss + PCI_BRIDGE_INT_DMA_CLEAR);
 
 	return IRQ_HANDLED;
 }
 
-static irqreturn_t pci_stm_dma_irq(int irq, void *data)
+static irqreturn_t pci_stm_error_irq(int irq, void *data)
 {
+	printk(KERN_ERR "pci_stm: PCI_DEVICEINTMASK_INT_STATUS = 0x%08x\n",
+			readl(emiss + PCI_DEVICEINTMASK_INT_STATUS));
+	printk(KERN_ERR "pci_stm: PCI_PME_STATUSCHG_INT_STATUS = 0x%08x\n",
+			readl(emiss + PCI_PME_STATUSCHG_INT_STATUS));
+	printk(KERN_ERR "pci_stm: PCI_PME_STATECHG_INT_STATUS = 0x%08x\n",
+			readl(emiss + PCI_PME_STATECHG_INT_STATUS));
 
-	printk("pci_stm: Transaction with no associated function\n");
+	printk(KERN_ERR "pci_stm: PCI_CSR_PCI_ERROR = 0x%08x\n",
+			readl(ahb_pci + PCI_CSR_PCI_ERROR));
+	printk(KERN_ERR "pci_stm: PCI_CSR_PCI_ERROR_ADDR = 0x%08x\n",
+			readl(ahb_pci + PCI_CSR_PCI_ERROR_ADDR));
+	printk(KERN_ERR "pci_stm: PCI_CSR_AHB_ERROR = 0x%08x\n",
+			readl(ahb_pci + PCI_CSR_AHB_ERROR));
+	printk(KERN_ERR "pci_stm: PCI_CSR_AHB_ERROR_ADDR = 0x%08x\n",
+			readl(ahb_pci + PCI_CSR_AHB_ERROR_ADDR));
 
-	writel(~0, emiss + PCI_BRIDGE_INT_DMA_CLEAR);
+	panic("pci_stm: PCI error interrupt raised\n");
+
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t pci_stm_serr_irq(int irq, void *data)
+{
+	panic("pci_stm: SERR interrupt raised\n");
 
 	return IRQ_HANDLED;
 }
@@ -476,6 +522,7 @@ static void __devinit pci_stm_setup(struct pci_config_data *pci_config,
 
 	/* Pass through grant retraction feature for now */
 	v = readl(emiss + EMISS_ARBITER_CONFIG);
+
 	/* Clear these bits, note the req gnt is a set to 0 to enable */
 	v &=  ~(EMISS_ARBITER_CONFIG_BYPASS_ARBITER |
 		EMISS_ARBITER_CONFIG_STATIC_NOT_DYNAMIC	|
@@ -483,7 +530,7 @@ static void __devinit pci_stm_setup(struct pci_config_data *pci_config,
 		EMISS_ARBITER_CONFIG_BUS_FREE |
 		req_gnt_mask);
 
-	if (!pci_config->req0_to_req3 &&
+	if (!pci_config->req0_emi &&
 	    (pci_config->req_gnt[0] != PCI_PIN_UNUSED))
 		v |= EMISS_ARBITER_CONFIG_PCI_NOT_EMI;
 
@@ -552,66 +599,90 @@ static void __devinit pci_stm_setup(struct pci_config_data *pci_config,
 static int __devinit pci_stm_probe(struct platform_device *pdev)
 {
 	struct resource *res;
-	int ret,irq;
+	int ret, irq;
 	unsigned long pci_window_start, pci_window_size;
 	struct pci_config_data *pci_config = pdev->dev.platform_data;
 	struct clk *pci_clk;
 
-	emiss = plat_ioremap_region(pdev, 0);
-	if(emiss == NULL)  return -ENOMEM;
+	emiss = plat_ioremap_region(pdev, "EMISS");
+	if (emiss == NULL)
+		return -ENOMEM;
 
-	ahb_pci = plat_ioremap_region(pdev, 1);
-	if(ahb_pci == NULL)  return -ENOMEM;
+	ahb_pci = plat_ioremap_region(pdev, "PCI-AHB");
+	if (ahb_pci == NULL)
+		return -ENOMEM;
 
-	/* We don't use any of the ping-pong wierdness, but sometimes the errors are useful */
-	irq = platform_get_irq(pdev, 0);
-	ret = devm_request_irq(&pdev->dev, irq, pci_stm_dma_irq, 0, "PCI DMA", NULL);
-	if(ret) printk(KERN_ERR "pci-stm: Cannot request irq %d\n",irq);
+	/* We don't use any of the ping-pong weirdness,
+	 * but sometimes the errors are useful */
+	irq = platform_get_irq_byname(pdev, "DMA");
+	ret = devm_request_irq(&pdev->dev, irq, pci_stm_dma_irq, 0,
+			"PCI DMA", NULL);
+	if (ret)
+		printk(KERN_ERR "pci-stm: Cannot request DMA irq %d\n", irq);
 
-	irq = platform_get_irq(pdev, 1);
-	/* Don't hook the SERR interrupt if we are told not to */
-	if(irq > 0 ) {
-		ret = devm_request_irq(&pdev->dev, irq, pci_stm_serr_irq, 0, "PCI SERR", NULL);
-		if(ret) printk(KERN_ERR "pci-stm: Cannot request irq %d\n",irq);
+	irq = platform_get_irq_byname(pdev, "Error");
+	ret = devm_request_irq(&pdev->dev, irq, pci_stm_error_irq, 0,
+			"PCI Error", NULL);
+	if (ret)
+		printk(KERN_ERR "pci-stm: Cannot request error irq "
+				"%d\n", irq);
+
+	irq = platform_get_irq_byname(pdev, "SERR");
+	/* Don't hook the error interrupt if we are told not to */
+	if (irq > 0) {
+		ret = devm_request_irq(&pdev->dev, irq, pci_stm_serr_irq, 0,
+				"PCI SERR", NULL);
+		if (ret)
+			printk(KERN_ERR "pci-stm: Cannot request SERR irq "
+					"%d\n", irq);
 	}
 
-	pci_clk = clk_get(&pdev->dev,"pci");
-	if(pci_clk) {
+	if (!pci_config->clk_name)
+		pci_config->clk_name = "pci";
+	pci_clk = clk_get(&pdev->dev, pci_config->clk_name);
+	if (pci_clk && !IS_ERR(pci_clk)) {
 		unsigned long pci_clk_rate = (pci_config->pci_clk == 0) ? 33333333 : pci_config->pci_clk;
-		unsigned long pci_clk_mhz = pci_clk_rate/1000000;
-		printk("pci_stm: Setting PCI clock to %luMHz\n",pci_clk_mhz);
-		if(clk_set_rate(pci_clk, pci_clk_rate)) {
-			printk(KERN_ERR "pci_stm: Unable to set PCI clock to %luMHz\n",pci_clk_mhz);
-		}
+		unsigned long pci_clk_mhz = pci_clk_rate / 1000000;
+		printk(KERN_INFO "pci_stm: Setting PCI clock to %luMHz\n",
+				pci_clk_mhz);
+		if (clk_set_rate(pci_clk, pci_clk_rate))
+			printk(KERN_ERR "pci_stm: Unable to set PCI clock to "
+					"%luMHz\n", pci_clk_mhz);
 	} else {
 		printk(KERN_ERR "pci_stm: Unable to find pci clock\n");
 	}
 
-	if (!pci_config->pci_reset && pci_config->pci_reset_pio != -EINVAL) {
+	if (!pci_config->pci_reset && pci_config->pci_reset_gpio != -EINVAL) {
 		/* We have not been given a reset function by the board layer,
 		 * and the PIO is valid.  Assume it is done via PIO. Claim pins
 		 * specified in config and use default PIO reset function.
 		 */
-		if (!gpio_request(pci_config->pci_reset_pio, "PCI RST")) {
-			pci_reset_pin = pci_config->pci_reset_pio;
+		if (!gpio_request(pci_config->pci_reset_gpio, "PCI RST")) {
+			pci_reset_pin = pci_config->pci_reset_gpio;
 			pci_config->pci_reset = pci_stm_pio_reset;
 		} else {
 			printk(KERN_ERR "pci_stm: PIO pin %d specified "
 					"for reset, cannot request\n",
-					pci_config->pci_reset_pio);
+					pci_config->pci_reset_gpio);
 		}
 	}
 
-	/* Set up the sh board channel stuff to point at the platform data we have passed in */
-	board_pci_channels[0].mem_resource = pdev->resource + 2;
-	board_pci_channels[0].io_resource = pdev->resource + 3;
-
-	/* Extract where the PCI window is suppossed to be */
-	res = platform_get_resource(pdev, IORESOURCE_MEM, 2);
-	if(res == NULL) return -ENXIO;
+	/* Extract where the PCI memory window is supposed to be */
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "Memory");
+	if (res == NULL)
+		return -ENXIO;
 
 	pci_window_start = res->start;
 	pci_window_size = res->end - res->start + 1 ;
+
+	/* Set up the sh board channel stuff to point at the platform data
+	 * we have passed in */
+	board_pci_channels[0].mem_resource = res;
+
+	res = platform_get_resource_byname(pdev, IORESOURCE_IO, "IO");
+	if (res == NULL)
+		return -ENXIO;
+	board_pci_channels[0].io_resource = res;
 
 	/* Copy over into globals used by config read/write code */
 	idsel_lo = pci_config->idsel_lo;

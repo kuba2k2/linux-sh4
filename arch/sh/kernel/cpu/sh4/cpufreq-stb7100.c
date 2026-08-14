@@ -20,12 +20,10 @@
 #include <linux/cpumask.h>
 #include <linux/smp.h>
 #include <linux/sched.h>	/* set_cpus_allowed() */
-#include <linux/stm/pm.h>
+#include <linux/stm/clk.h>
+#include <linux/io.h>
 
 #include <asm/processor.h>
-#include <asm/freq.h>
-#include <asm/io.h>
-#include <asm/clock.h>
 
 extern void __iomem *clkgena_base;
 static struct clk *pll0_clk;

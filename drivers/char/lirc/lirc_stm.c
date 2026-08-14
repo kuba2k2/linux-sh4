@@ -29,10 +29,10 @@
  * 		update transmit
  * 		improve fault handling on init
  * 		Carl Shaw <carl.shaw@st.com>
- * Oct  2007:  Added both lirc-0.8.2 common interface and integrated out IRB driver  
+ * Oct  2007:  Added both lirc-0.8.2 common interface and integrated out IRB driver
  *             to be working for linux-2.6.23-rc7. Removed old platform support...
- *             Sti5528 STb8000. Added new IR rx intq mechanism to reduce the amount 
- *             intq needed to identify one button. Fix TX transmission loop setting up 
+ *             Sti5528 STb8000. Added new IR rx intq mechanism to reduce the amount
+ *             intq needed to identify one button. Fix TX transmission loop setting up
  *             correctly the irq clean register.
  * 	       Angelo Castello <angelo.castello@st.com>
  * Nov  2007:  Moved here all the platform
@@ -63,11 +63,11 @@
 #include <linux/platform_device.h>
 #include <asm/io.h>
 #include <asm/irq.h>
-#include <asm/clock.h>
 #include <linux/ioport.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/stm/pio.h>
+#include <linux/stm/clk.h>
 #include <linux/stm/soc.h>
 #include <linux/time.h>
 #include <linux/lirc.h>
@@ -210,7 +210,7 @@ static void *irb_base_address;	/* IR block register base address */
  * The nominal symbol duration is 500us, code length 4 and code Ob1101.
  */
 
-/* SOC dependent section - these values are set in the appropriate 
+/* SOC dependent section - these values are set in the appropriate
  * arch/sh/kernel/cpu/sh4/setup-* files and
  * transfered when the lirc device is opened
  */
@@ -804,7 +804,7 @@ static int lirc_stm_ioctl(struct inode *node, struct file *filep,
 		if (copy_from_user(&scd, arg, sizeof(scd)))
 			return -EFAULT;
 
-		retval = lirc_stm_scd_config(&scd, 
+		retval = lirc_stm_scd_config(&scd,
 			clk_get_rate(clk_get(NULL, "comms_clk")));
 		break;
 
@@ -1184,8 +1184,8 @@ static int lirc_stm_probe(struct platform_device *pdev)
 			printk(KERN_ERR LIRC_STM_NAME ": IRQ register failed\n");
 			return -EIO;
 			}
-		disable_irq(irb_irq);
-		enable_irq_wake(irb_irq);
+//		disable_irq(irb_irq);
+//		enable_irq_wake(irb_irq);
 		}
 	/* Configure for ir or uhf. uhf_switch==1 is UHF */
 	if (uhf_switch)
@@ -1413,7 +1413,7 @@ static int __init lirc_stm_init(void)
 	}
 
         if (!pd.p_lirc_d) {
-                printk(KERN_ERR LIRC_STM_NAME 
+                printk(KERN_ERR LIRC_STM_NAME
                        ": missed out hardware probing. Check kernel SoC config.\n");
                 goto out_err;
         }

@@ -39,6 +39,16 @@
  *      FLEX data register...
  *
  *  Changelog:
+ *	2009-11-19 Angus Clark <angus.clark@st.com>
+ *		- Added support for cacheline transfers
+ *	2009-11-17 Angus Clark <angus.clark@st.com>
+ *		- Handle different EMI clock names
+ *	2009-09-21 Angus Clark <angus.clark@st.com>
+ *		- Add flex_verify_buf
+ *	2009-09-15 Angus Clark <angus.clark@st.com>
+ *		- Update for new clock LLA
+ *	2009-09-03 Angus Clark <angus.clark@st.com>
+ *		- Workaround for WAIT_RBN bug, GNBvd77579
  *	2009-03-12 Angus Clark <angus.clark@st.com>
  *		- first version
  *
@@ -126,11 +136,11 @@ struct stm_nand_flex_controller {
 
 	uint8_t			*buf;			/* Bounce buffer for  */
 							/* non-aligned xfer   */
+#ifdef CONFIG_STM_NAND_FLEX_CACHED
+	void __iomem		*data_cached;		/* Cached data IO */
+	spinlock_t		lock;
+#endif
 
-	void __iomem		*data_phys;
-	int			dma_chan;		/* FDMA channel	      */
-	unsigned long		init_fdma_jiffies;	/* Rate limit init    */
-	struct stm_dma_params	dma_params[4];		/* FDMA params        */
 } flex;
 
 /* The command line passed to nboot_setup() */
@@ -177,10 +187,55 @@ static void flex_cmd_ctrl(struct mtd_info *mtd, int cmd, unsigned int ctrl)
 	}
 }
 
+/*
+ * Override the default nand_wait() function.  If we have access to
+ * RBn/dev_ready(), then we wait until RBn is asserted before issuing the
+ * NAND_CMD_STATUS command.  If RBn is not available, then we revert to the
+ * default behaviour and accept a bus stall until the NAND device becomes ready.
+ */
+static int flex_nand_wait(struct mtd_info *mtd, struct nand_chip *chip)
+{
+
+	unsigned long timeo = jiffies;
+	int status, state = chip->state;
+
+	if (state == FL_ERASING)
+		timeo += (HZ * 400) / 1000;
+	else
+		timeo += (HZ * 20) / 1000;
+
+	/* Apply this short delay always to ensure that we do wait tWB in
+	 * any case on any machine. */
+	ndelay(100);
+
+	if (chip->dev_ready) {
+		/* If we have access to RBn */
+		while (time_before(jiffies, timeo)) {
+			if (chip->dev_ready(mtd))
+				break;
+			cond_resched();
+		}
+		chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
+	} else {
+		/* Else read NAND status register
+		 * (which will stall bus until NAND device is ready) */
+		chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
+		while (time_before(jiffies, timeo)) {
+			if (chip->read_byte(mtd) & NAND_STATUS_READY)
+				break;
+			cond_resched();
+		}
+	}
+
+	/* Get operation status */
+	status = (int)chip->read_byte(mtd);
+	return status;
+}
+
 static int flex_rbn(struct mtd_info *mtd)
 {
 	/* Apply a small delay before sampling RBn signal */
-	ndelay(500);
+	ndelay(100);
 	return (flex_readreg(EMINAND_RBN_STATUS) & (0x4)) ? 1 : 0;
 }
 
@@ -193,7 +248,6 @@ static int flex_rbn(struct mtd_info *mtd)
 static void flex_read_buf(struct mtd_info *mtd, uint8_t *buf, int len)
 {
 	uint8_t *p;
-	uint32_t reg;
 
 	/* Handle non-aligned buffer */
 	p = ((uint32_t)buf & 0x3) ? flex.buf : buf;
@@ -216,7 +270,6 @@ static void flex_read_buf(struct mtd_info *mtd, uint8_t *buf, int len)
 static void flex_write_buf(struct mtd_info *mtd, const uint8_t *buf, int len)
 {
 	uint8_t *p;
-	uint32_t reg;
 
 	/* Handle non-aligned buffer */
 	if ((uint32_t)buf & 0x3) {
@@ -237,6 +290,84 @@ static void flex_write_buf(struct mtd_info *mtd, const uint8_t *buf, int len)
 		      EMINAND_FLEX_DATAWRITE_CONFIG);
 
 }
+
+static int flex_verify_buf(struct mtd_info *mtd, const uint8_t *buf, int len)
+{
+
+	uint32_t *p = (uint32_t *)buf;
+	uint32_t d;
+	int ret = 0;
+	int i;
+
+	/* Switch to 4-byte reads */
+	flex_writereg(FLX_DATA_CFG_BEAT_4 | FLX_DATA_CFG_CSN_STATUS,
+		      EMINAND_FLEX_DATAREAD_CONFIG);
+
+	for (i = 0; i < len/4; i++) {
+		d = readl(flex.base_addr + EMINAND_FLEX_DATA);
+		if (d != *p++) {
+			ret = -EFAULT;
+			goto out1;
+		}
+	}
+
+ out1:
+	/* Switch back to 1-byte reads */
+	flex_writereg(FLX_DATA_CFG_BEAT_1 | FLX_DATA_CFG_CSN_STATUS,
+		      EMINAND_FLEX_DATAREAD_CONFIG);
+
+	return ret;
+}
+
+#ifdef CONFIG_STM_NAND_FLEX_CACHED
+static void flex_read_buf_cached(struct mtd_info *mtd, uint8_t *buf, int len)
+{
+	unsigned long irq_flags;
+
+	/* Switch to 4-byte reads */
+	flex_writereg(FLX_DATA_CFG_BEAT_4 | FLX_DATA_CFG_CSN_STATUS,
+		      EMINAND_FLEX_DATAREAD_CONFIG);
+	
+	while (len > 0) {
+		spin_lock_irqsave(&(flex.lock), irq_flags);
+		dma_cache_inv(flex.data_cached, 32);
+		memcpy_fromio(buf, flex.data_cached,
+			      min(len, 32));
+		spin_unlock_irqrestore(&(flex.lock), irq_flags);
+
+		buf += 32;
+		len -= 32;
+	}
+
+	/* Switch back to 1-byte reads */
+	flex_writereg(FLX_DATA_CFG_BEAT_1 | FLX_DATA_CFG_CSN_STATUS,
+		      EMINAND_FLEX_DATAREAD_CONFIG);
+}
+
+static void flex_write_buf_cached(struct mtd_info *mtd, const uint8_t *buf, int len)
+{
+	unsigned long irq_flags;
+
+	/* Switch to 4-byte reads */
+	flex_writereg(FLX_DATA_CFG_BEAT_4 | FLX_DATA_CFG_CSN_STATUS,
+		      EMINAND_FLEX_DATAWRITE_CONFIG);
+
+		while (len > 0) {
+		spin_lock_irqsave(&(flex.lock), irq_flags);
+		memcpy_toio(flex.data_cached, buf, min(len, 32));
+		dma_cache_wback_inv(flex.data_cached, 32);
+		spin_unlock_irqrestore(&(flex.lock), irq_flags);
+
+		buf += 32;
+		len -= 32;
+	}
+
+	/* Switch back to 1-byte writes  */
+	flex_writereg(FLX_DATA_CFG_BEAT_1 | FLX_DATA_CFG_CSN_STATUS,
+		      EMINAND_FLEX_DATAWRITE_CONFIG);
+
+}
+#endif
 
 #ifdef CONFIG_STM_NAND_FLEX_BOOTMODESUPPORT
 /* OOB Layout for Boot Mode HW ECC (SP and LP devices) */
@@ -359,7 +490,7 @@ static void flex_setup_eccparams(struct mtd_info *mtd)
 		data->ecc_boot.ecc_ctrl.size;
 	if (data->ecc_boot.ecc_ctrl.steps * data->ecc_boot.ecc_ctrl.size !=
 	    mtd->writesize) {
-		printk(KERN_WARNING "Invalid ECC parameters\n");
+		printk(KERN_WARNING NAME ": Invalid ECC parameters\n");
 		BUG();
 	}
 	data->ecc_boot.ecc_ctrl.total = data->ecc_boot.ecc_ctrl.steps *
@@ -613,12 +744,23 @@ static void flex_set_timings(struct nand_timing_data *tm)
 {
 	uint32_t n;
 	uint32_t reg;
-	uint32_t emi_clk;
+
+	struct clk *emi_clk;
+	const char * const clk_names[] = {"emi_master",
+					  "emi",
+					  "CLKA_EMI_MASTER",
+					  NULL};
+	const char * const *c = clk_names;
 	uint32_t emi_t_ns;
 
-	/* Timings set in terms of EMI clock cycles */
-	emi_clk = clk_get_rate(clk_get(NULL, "emi_master"));
-	emi_t_ns = 1000000000UL / emi_clk;
+	/* Timings set in terms of EMI clock... */
+	do {
+		emi_clk = clk_get(NULL, *c);
+	} while ((!emi_clk || IS_ERR(emi_clk)) && *(++c) != NULL);
+
+	BUG_ON(!emi_clk || IS_ERR(emi_clk));
+
+	emi_t_ns = 1000000000UL / clk_get_rate(emi_clk);
 
 	/* CONTROL_TIMING */
 	n = (tm->sig_setup + emi_t_ns - 1)/emi_t_ns;
@@ -767,6 +909,17 @@ static int __init flex_init_controller(struct platform_device *pdev)
 		goto out2;
 	}
 
+#ifdef CONFIG_STM_NAND_FLEX_CACHED
+	flex.data_cached = ioremap_cache(resource->start + EMINAND_FLEX_DATA, 32);
+	if (!flex.data_cached) {
+		printk(KERN_ERR NAME " Failed to map data reg address  0x%08x\n",
+		       resource->start + EMINAND_FLEX_DATA);
+		res = -EINVAL;
+		goto out3;
+	}
+	spin_lock_init(&flex.lock);
+#endif
+
 	flex.buf = kmalloc(NAND_MAX_PAGESIZE +  NAND_MAX_OOBSIZE,
 			   GFP_KERNEL | __GFP_DMA);
 	if (!flex.buf) {
@@ -837,11 +990,15 @@ static int __init stm_nand_flex_probe(struct platform_device *pdev)
 	int res;
 	int i;
 
+#ifdef CONFIG_CPU_SUBTYPE_STX7200
 	uint32_t reg;
 	uint32_t prog[8] = {0};
+#endif
 
+#ifdef CONFIG_STM_NAND_FLEX_BOOTMODESUPPORT
 	char *boot_part_name;
 	int boot_part_found = 0;
+#endif
 
 	/* Initialise NAND controller */
 	res = flex_init_controller(pdev);
@@ -891,8 +1048,16 @@ static int __init stm_nand_flex_probe(struct platform_device *pdev)
 	data->chip.cmd_ctrl = flex_cmd_ctrl;
 	data->chip.select_chip = flex_select_chip;
 	data->chip.read_byte = flex_read_byte;
+	
+#ifdef CONFIG_STM_NAND_FLEX_CACHED
+	data->chip.read_buf = flex_read_buf_cached;
+	data->chip.write_buf = flex_write_buf_cached;
+#else
 	data->chip.read_buf = flex_read_buf;
 	data->chip.write_buf = flex_write_buf;
+#endif
+	data->chip.verify_buf = flex_verify_buf;
+	data->chip.waitfunc = flex_nand_wait;
 	if (stmdata->flex_rbn_connected)
 		data->chip.dev_ready = flex_rbn;
 
@@ -912,7 +1077,6 @@ static int __init stm_nand_flex_probe(struct platform_device *pdev)
 #endif
 
 	/* Scan to find existance of the device */
-
 	if (nand_scan(&data->mtd, 1)) {
 		printk(KERN_ERR NAME ":nand_scan failed\n");
 		res = -ENXIO;

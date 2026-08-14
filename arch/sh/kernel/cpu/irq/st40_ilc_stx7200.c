@@ -106,10 +106,13 @@ static struct pr_mask priority_mask[16];
 int ilc2irq(unsigned int evtcode)
 {
 
-#if	defined(CONFIG_CPU_SUBTYPE_STX7111) || \
+#if	defined(CONFIG_CPU_SUBTYPE_STX5206) || \
+	defined(CONFIG_CPU_SUBTYPE_STX7108) || \
+	defined(CONFIG_CPU_SUBTYPE_STX7111) || \
 	defined(CONFIG_CPU_SUBTYPE_STX7141)
 	unsigned int priority = 7;
-#elif	defined(CONFIG_CPU_SUBTYPE_STX5197) || \
+#elif	defined(CONFIG_CPU_SUBTYPE_FLI7510) || \
+	defined(CONFIG_CPU_SUBTYPE_STX5197) || \
 	defined(CONFIG_CPU_SUBTYPE_STX7105) || \
 	defined(CONFIG_CPU_SUBTYPE_STX7200)
 	unsigned int priority = 14 - evt2irq(evtcode);
@@ -124,7 +127,12 @@ int ilc2irq(unsigned int evtcode)
 			priority_mask[priority].mask[idx];
 	}
 
-	return ILC_FIRST_IRQ + (idx * 32) + ffs(status) - 1;
+	/* decrease idx to be compliant with the index
+	 * where status wasn't zero
+	 */
+	--idx;
+
+	return (status ? (ILC_FIRST_IRQ + (idx * 32) + ffs(status) - 1) : -1);
 }
 /*
  * The interrupt demux function. Check if this was an ILC interrupt, and
@@ -132,10 +140,13 @@ int ilc2irq(unsigned int evtcode)
  */
 void ilc_irq_demux(unsigned int irq, struct irq_desc *desc)
 {
-#if	defined(CONFIG_CPU_SUBTYPE_STX7111) || \
+#if	defined(CONFIG_CPU_SUBTYPE_STX5206) || \
+	defined(CONFIG_CPU_SUBTYPE_STX7108) || \
+	defined(CONFIG_CPU_SUBTYPE_STX7111) || \
 	defined(CONFIG_CPU_SUBTYPE_STX7141)
 	unsigned int priority = 7;
-#elif	defined(CONFIG_CPU_SUBTYPE_STX5197) || \
+#elif	defined(CONFIG_CPU_SUBTYPE_FLI7510) || \
+	defined(CONFIG_CPU_SUBTYPE_STX5197) || \
 	defined(CONFIG_CPU_SUBTYPE_STX7105) || \
 	defined(CONFIG_CPU_SUBTYPE_STX7200)
 	unsigned int priority = 14 - irq;
@@ -208,17 +219,20 @@ static unsigned int startup_ilc_irq(unsigned int irq)
 	priority_mask[priority].mask[_BANK(irq_offset)] |= _BIT(irq_offset);
 	spin_unlock_irqrestore(&ilc_data_lock, flags);
 
-#if	defined(CONFIG_CPU_SUBTYPE_STX7111)
+#if	defined(CONFIG_CPU_SUBTYPE_STX5206) || \
+	defined(CONFIG_CPU_SUBTYPE_STX7111)
 	/* ILC_EXT_OUT[4] -> IRL[0] (default priority 13 = irq  2) */
 	/* ILC_EXT_OUT[5] -> IRL[1] (default priority 10 = irq  5) */
 	/* ILC_EXT_OUT[6] -> IRL[2] (default priority  7 = irq  8) */
 	/* ILC_EXT_OUT[7] -> IRL[3] (default priority  4 = irq 11) */
 	ILC_SET_PRI(irq_offset, 0x8007);
-#elif	defined(CONFIG_CPU_SUBTYPE_STX5197) || \
+#elif	defined(CONFIG_CPU_SUBTYPE_FLI7510) || \
+	defined(CONFIG_CPU_SUBTYPE_STX5197) || \
 	defined(CONFIG_CPU_SUBTYPE_STX7105) || \
 	defined(CONFIG_CPU_SUBTYPE_STX7200)
 	ILC_SET_PRI(irq_offset, priority);
-#elif	defined(CONFIG_CPU_SUBTYPE_STX7141)
+#elif defined(CONFIG_CPU_SUBTYPE_STX7108) || \
+	defined(CONFIG_CPU_SUBTYPE_STX7141)
 	ILC_SET_PRI(irq_offset, 0x0);
 #endif
 

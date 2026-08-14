@@ -15,10 +15,13 @@
 #include <linux/leds.h>
 #include <linux/stm/pio.h>
 #include <linux/stm/soc.h>
+#include <linux/stm/soc_init.h>
 #include <linux/stm/emi.h>
+#include <linux/stm/nand.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/physmap.h>
 #include <linux/mtd/partitions.h>
+#include <linux/mtd/nand.h>
 #include <linux/phy.h>
 #include <linux/lirc.h>
 #include <linux/gpio_keys.h>
@@ -216,8 +219,8 @@ static struct platform_device epld_device = {
 	},
 };
 
-/* J34 must be in the 1-2 position to enable NOR Flash */
-static struct mtd_partition nand_partitions[] = {
+/* J34 must be in the 1-2 position to enable NAND Flash */
+static struct mtd_partition mb618_nand_parts[] = {
 	{
 		.name	= "NAND root",
 		.offset	= 0,
@@ -230,47 +233,59 @@ static struct mtd_partition nand_partitions[] = {
 };
 
 static struct plat_stmnand_data mb618_nand_config = {
-	.emi_bank		= 0,
-	.emi_withinbankoffset	= 0,
+	/* STM_NAND_EMI data */
+	.emi_withinbankoffset   = 0,
+	.rbn_port               = -1,
+	.rbn_pin                = -1,
 
-	/* Timings for NAND512W3A */
-	.emi_timing_data = &(struct emi_timing_data) {
-		.rd_cycle_time	 = 40,		 /* times in ns */
-		.rd_oee_start	 = 0,
-		.rd_oee_end	 = 10,
-		.rd_latchpoint	 = 10,
-		.busreleasetime  = 0,
-
-		.wr_cycle_time	 = 40,
-		.wr_oee_start	 = 0,
-		.wr_oee_end	 = 10,
-
-		.wait_active_low = 0,
+	.timing_data = &(struct nand_timing_data) {
+		.sig_setup      = 50,           /* times in ns */
+		.sig_hold       = 50,
+		.CE_deassert    = 0,
+		.WE_to_RBn      = 100,
+		.wr_on          = 10,
+		.wr_off         = 40,
+		.rd_on          = 10,
+		.rd_off         = 40,
+		.chip_delay     = 50,           /* in us */
 	},
-
-	.chip_delay		= 40,		/* time in us */
-	.mtd_parts		= nand_partitions,
-	.nr_parts		= ARRAY_SIZE(nand_partitions),
+	.flex_rbn_connected     = 0,	/* mb618 rev A-D: board-mod required:
+					 * R283 -> pos 1-2 (RBn pull-up). Then
+					 * set flex_rbn_connected = 1  */
 };
 
+/* Platform data for STM_NAND_EMI/FLEX/AFM. */
+static struct platform_device mb618_nand_device =
+	STM_NAND_DEVICE("stm-nand-emi", 0, &mb618_nand_config,
+			mb618_nand_parts, ARRAY_SIZE(mb618_nand_parts), 0);
 
-/* We don't bother with INT[BCD] as they are shared with the ssc
- * J20-A must be removed, J20-B must be 5-6
- */
-static struct pci_config_data  pci_config = {
-	.pci_irq = {PCI_PIN_DEFAULT, PCI_PIN_UNUSED, PCI_PIN_UNUSED, PCI_PIN_UNUSED},
-	.serr_irq = PCI_PIN_UNUSED,
+
+static struct pci_config_data mb618_pci_config = {
+	/* We don't bother with INT[BCD] as they are shared with the ssc
+	 * J20-A must be removed, J20-B must be 5-6 */
+	.pci_irq = {
+		PCI_PIN_DEFAULT,
+		PCI_PIN_UNUSED,
+		PCI_PIN_UNUSED,
+		PCI_PIN_UNUSED
+	},
+	.serr_irq = PCI_PIN_DEFAULT, /* J32-F fitted */
 	.idsel_lo = 30,
 	.idsel_hi = 30,
-	.req_gnt = {PCI_PIN_DEFAULT, PCI_PIN_UNUSED, PCI_PIN_UNUSED, PCI_PIN_UNUSED},
+	.req_gnt = {
+		PCI_PIN_DEFAULT,
+		PCI_PIN_UNUSED,
+		PCI_PIN_UNUSED,
+		PCI_PIN_UNUSED
+	},
 	.pci_clk = 33333333,
-	.pci_reset_pio = -EINVAL, /* Reset done by EPLD on power on, not PIO */
+	.pci_reset_gpio = -EINVAL, /* Reset done by EPLD on power on, not PIO */
 };
 
 int pcibios_map_platform_irq(struct pci_dev *dev, u8 slot, u8 pin)
 {
        /* We can use the standard function on this board */
-       return  stx7111_pcibios_map_platform_irq(&pci_config, pin);
+       return stx7111_pcibios_map_platform_irq(&mb618_pci_config, pin);
 }
 
 static struct platform_device *mb618_devices[] __initdata = {
@@ -328,7 +343,7 @@ static struct i2c_board_info mb618_scart_audio __initdata = {
 
 static int __init device_init(void)
 {
-	stx7111_configure_pci(&pci_config);
+	stx7111_configure_pci(&mb618_pci_config);
 	stx7111_configure_pwm(&pwm_private_info);
 	stx7111_configure_ssc(&ssc_private_info);
 	stx7111_configure_usb(1); /* Enable inverter */
@@ -342,7 +357,7 @@ static int __init device_init(void)
 #endif
 
 #ifndef FLASH_NOR
-	stx7111_configure_nand(&mb618_nand_config);
+	stx7111_configure_nand(&mb618_nand_device);
 	/* The MTD NAND code doesn't understand the concept of VPP,
 	 * (or hardware write protect) so permanently enable it.
 	 */
@@ -355,12 +370,9 @@ arch_initcall(device_init);
 
 static void __iomem *mb618_ioport_map(unsigned long port, unsigned int size)
 {
-	/* However picking somewhere safe isn't as easy as you might think.
-	 * I used to use external ROM, but that can cause problems if you are
-	 * in the middle of updating Flash. So I'm now using the processor core
-	 * version register, which is guaranted to be available, and non-writable.
-	 */
-	return (void __iomem *)CCN_PVR;
+	/* Shouldn't be here! */
+	BUG();
+	return NULL;
 }
 
 /*
@@ -422,5 +434,10 @@ static void __init mb618_init_irq(void)
 }
 
 struct sh_machine_vector mv_mb618 __initmv = {
-	STM_MACHINE_VEC(mb618)
+	.mv_name = "mb618",
+	.mv_setup = mb618_setup,
+	.mv_nr_irqs = NR_IRQS,
+	.mv_init_irq = mb618_init_irq,
+	.mv_ioport_map = mb618_ioport_map,
+	STM_PCI_IO_MACHINE_VEC
 };

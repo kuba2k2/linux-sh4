@@ -24,7 +24,7 @@ struct devres_node {
 struct devres {
 	struct devres_node		node;
 	/* -- 3 pointers */
-	unsigned long long		data[];	/* guarantee ull alignment */
+	unsigned long long		data[0]; /* guarantee ull alignment */
 };
 
 struct devres_group {

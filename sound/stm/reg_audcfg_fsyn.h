@@ -5,20 +5,8 @@
  * IP versions
  */
 
-/* 7100 2.0, 7100 3.0 */
-#define ver__AUDCFG_FSYN__90_1_0_3 1
-
-/* 7109 2.0, 7109 3.0 */
-#define ver__AUDCFG_FSYN__90_2_3 2
-
-/* 7200 1.0 */
-#define ver__AUDCFG_FSYN__65_2_1_2 3
-
-/* 7111 */
-#define ver__AUDCFG_FSYN__65_3_1 4
-
-/* 7200 2.0 */
-#define ver__AUDCFG_FSYN__65_3_3 5
+/* Memory mapped */
+#define ver__AUDCFG_FSYN__1 1
 
 
 
@@ -63,81 +51,50 @@
 
 /* PCM_CLK_SEL */
 
-#define shift__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip) 2
-#define mask__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip) 0xf
-#define get__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip) ((readl(ip->base + \
+#define shift__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, n) (2 + n)
+#define mask__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, n) 0x1
+#define get__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, n) ((readl(ip->base + \
 	offset__AUDCFG_FSYN_CFG(ip)) >> \
-	shift__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip)) & \
-	mask__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip))
-#define set__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, value) \
+	shift__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, n)) & \
+	mask__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, n))
+#define set__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, n, value) \
 	writel((readl(ip->base + offset__AUDCFG_FSYN_CFG(ip)) & \
-	~(mask__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip) << \
-	shift__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip))) | (((value) & \
-	mask__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip)) << \
-	shift__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip)), ip->base + \
+	~(mask__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, n) << \
+	shift__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, n))) | (((value) & \
+	mask__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, n)) << \
+	shift__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, n)), ip->base + \
 	offset__AUDCFG_FSYN_CFG(ip))
-
-#define value__AUDCFG_FSYN_CFG__PCM_CLK_SEL__EXTCLK(ip, n) (ip->ver < \
-	ver__AUDCFG_FSYN__65_2_1_2 ? (0 << n) : (ip->ver < \
-	ver__AUDCFG_FSYN__65_3_1 ? (1 << n) : (ip->ver < \
-	ver__AUDCFG_FSYN__65_3_3 ? (0 << n) : (1 << n))))
-#define mask__AUDCFG_FSYN_CFG__PCM_CLK_SEL__EXTCLK(ip, n) \
-	(value__AUDCFG_FSYN_CFG__PCM_CLK_SEL__EXTCLK(ip, n) << \
-	shift__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip))
-#define set__AUDCFG_FSYN_CFG__PCM_CLK_SEL__EXTCLK(ip, n) \
-	set__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, \
-	value__AUDCFG_FSYN_CFG__PCM_CLK_SEL__EXTCLK(ip, n))
-
-#define value__AUDCFG_FSYN_CFG__PCM_CLK_SEL__FSYNTH(ip, n) (ip->ver < \
-	ver__AUDCFG_FSYN__65_2_1_2 ? (1 << n) : (ip->ver < \
-	ver__AUDCFG_FSYN__65_3_1 ? (0 << n) : (ip->ver < \
-	ver__AUDCFG_FSYN__65_3_3 ? (1 << n) : (0 << n))))
-#define mask__AUDCFG_FSYN_CFG__PCM_CLK_SEL__FSYNTH(ip, n) \
-	(value__AUDCFG_FSYN_CFG__PCM_CLK_SEL__FSYNTH(ip, n) << \
-	shift__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip))
-#define set__AUDCFG_FSYN_CFG__PCM_CLK_SEL__FSYNTH(ip, n) \
-	set__AUDCFG_FSYN_CFG__PCM_CLK_SEL(ip, \
-	value__AUDCFG_FSYN_CFG__PCM_CLK_SEL__FSYNTH(ip, n))
 
 /* FS_EN */
 
-#define shift__AUDCFG_FSYN_CFG__FS_EN(ip) (ip->ver < \
-	ver__AUDCFG_FSYN__65_2_1_2 ? 6 : (ip->ver < ver__AUDCFG_FSYN__65_3_1 ? \
-	-1 : (ip->ver < ver__AUDCFG_FSYN__65_3_3 ? 6 : -1)))
-#define mask__AUDCFG_FSYN_CFG__FS_EN(ip) (ip->ver < \
-	ver__AUDCFG_FSYN__65_2_1_2 ? 0x7 : (ip->ver < ver__AUDCFG_FSYN__65_3_1 \
-	? -1 : (ip->ver < ver__AUDCFG_FSYN__65_3_3 ? 0xf : -1)))
-#define get__AUDCFG_FSYN_CFG__FS_EN(ip) ((readl(ip->base + \
-	offset__AUDCFG_FSYN_CFG(ip)) >> shift__AUDCFG_FSYN_CFG__FS_EN(ip)) & \
-	mask__AUDCFG_FSYN_CFG__FS_EN(ip))
-#define set__AUDCFG_FSYN_CFG__FS_EN(ip, value) writel((readl(ip->base \
-	+ offset__AUDCFG_FSYN_CFG(ip)) & ~(mask__AUDCFG_FSYN_CFG__FS_EN(ip) << \
-	shift__AUDCFG_FSYN_CFG__FS_EN(ip))) | (((value) & \
-	mask__AUDCFG_FSYN_CFG__FS_EN(ip)) << \
-	shift__AUDCFG_FSYN_CFG__FS_EN(ip)), ip->base + \
+#define shift__AUDCFG_FSYN_CFG__FS_EN(ip, n) (6 + n)
+#define mask__AUDCFG_FSYN_CFG__FS_EN(ip, n) 0x1
+#define get__AUDCFG_FSYN_CFG__FS_EN(ip, n) ((readl(ip->base + \
+	offset__AUDCFG_FSYN_CFG(ip)) >> shift__AUDCFG_FSYN_CFG__FS_EN(ip, n)) \
+	& mask__AUDCFG_FSYN_CFG__FS_EN(ip, n))
+#define set__AUDCFG_FSYN_CFG__FS_EN(ip, n, value) \
+	writel((readl(ip->base + offset__AUDCFG_FSYN_CFG(ip)) & \
+	~(mask__AUDCFG_FSYN_CFG__FS_EN(ip, n) << \
+	shift__AUDCFG_FSYN_CFG__FS_EN(ip, n))) | (((value) & \
+	mask__AUDCFG_FSYN_CFG__FS_EN(ip, n)) << \
+	shift__AUDCFG_FSYN_CFG__FS_EN(ip, n)), ip->base + \
 	offset__AUDCFG_FSYN_CFG(ip))
 
-#define value__AUDCFG_FSYN_CFG__FS_EN__DISABLED(ip, n) (ip->ver < \
-	ver__AUDCFG_FSYN__65_2_1_2 ? (0 << n) : (ip->ver < \
-	ver__AUDCFG_FSYN__65_3_1 ? -1 : (ip->ver < ver__AUDCFG_FSYN__65_3_3 ? \
-	(0 << n) : -1)))
+#define value__AUDCFG_FSYN_CFG__FS_EN__DISABLED(ip) 0x0
 #define mask__AUDCFG_FSYN_CFG__FS_EN__DISABLED(ip, n) \
-	(value__AUDCFG_FSYN_CFG__FS_EN__DISABLED(ip, n) << \
-	shift__AUDCFG_FSYN_CFG__FS_EN(ip))
+	(value__AUDCFG_FSYN_CFG__FS_EN__DISABLED(ip) << \
+	shift__AUDCFG_FSYN_CFG__FS_EN(ip, n))
 #define set__AUDCFG_FSYN_CFG__FS_EN__DISABLED(ip, n) \
-	set__AUDCFG_FSYN_CFG__FS_EN(ip, \
-	value__AUDCFG_FSYN_CFG__FS_EN__DISABLED(ip, n))
+	set__AUDCFG_FSYN_CFG__FS_EN(ip, n, \
+	value__AUDCFG_FSYN_CFG__FS_EN__DISABLED(ip))
 
-#define value__AUDCFG_FSYN_CFG__FS_EN__ENABLED(ip, n) (ip->ver < \
-	ver__AUDCFG_FSYN__65_2_1_2 ? (1 << n) : (ip->ver < \
-	ver__AUDCFG_FSYN__65_3_1 ? -1 : (ip->ver < ver__AUDCFG_FSYN__65_3_3 ? \
-	(1 << n) : -1)))
+#define value__AUDCFG_FSYN_CFG__FS_EN__ENABLED(ip) 0x1
 #define mask__AUDCFG_FSYN_CFG__FS_EN__ENABLED(ip, n) \
-	(value__AUDCFG_FSYN_CFG__FS_EN__ENABLED(ip, n) << \
-	shift__AUDCFG_FSYN_CFG__FS_EN(ip))
+	(value__AUDCFG_FSYN_CFG__FS_EN__ENABLED(ip) << \
+	shift__AUDCFG_FSYN_CFG__FS_EN(ip, n))
 #define set__AUDCFG_FSYN_CFG__FS_EN__ENABLED(ip, n) \
-	set__AUDCFG_FSYN_CFG__FS_EN(ip, \
-	value__AUDCFG_FSYN_CFG__FS_EN__ENABLED(ip, n))
+	set__AUDCFG_FSYN_CFG__FS_EN(ip, n, \
+	value__AUDCFG_FSYN_CFG__FS_EN__ENABLED(ip))
 
 /* NSB */
 
@@ -274,12 +231,8 @@
 
 /* REF_CLK_IN */
 
-#define shift__AUDCFG_FSYN_CFG__REF_CLK_IN(ip) (ip->ver < \
-	ver__AUDCFG_FSYN__65_2_1_2 ? 23 : (ip->ver < ver__AUDCFG_FSYN__65_3_1 \
-	? 24 : (ip->ver < ver__AUDCFG_FSYN__65_3_3 ? 23 : 24)))
-#define mask__AUDCFG_FSYN_CFG__REF_CLK_IN(ip) (ip->ver < \
-	ver__AUDCFG_FSYN__65_2_1_2 ? 0x1 : (ip->ver < ver__AUDCFG_FSYN__65_3_1 \
-	? 0x1 : (ip->ver < ver__AUDCFG_FSYN__65_3_3 ? 0x3 : 0x1)))
+#define shift__AUDCFG_FSYN_CFG__REF_CLK_IN(ip) 23
+#define mask__AUDCFG_FSYN_CFG__REF_CLK_IN(ip) 0x3
 #define get__AUDCFG_FSYN_CFG__REF_CLK_IN(ip) ((readl(ip->base + \
 	offset__AUDCFG_FSYN_CFG(ip)) >> \
 	shift__AUDCFG_FSYN_CFG__REF_CLK_IN(ip)) & \
@@ -291,36 +244,6 @@
 	mask__AUDCFG_FSYN_CFG__REF_CLK_IN(ip)) << \
 	shift__AUDCFG_FSYN_CFG__REF_CLK_IN(ip)), ip->base + \
 	offset__AUDCFG_FSYN_CFG(ip))
-
-#define value__AUDCFG_FSYN_CFG__REF_CLK_IN__FE900_CLOCK(ip) (ip->ver < \
-	ver__AUDCFG_FSYN__65_3_1 ? -1 : (ip->ver < ver__AUDCFG_FSYN__65_3_3 ? \
-	0x0 : -1))
-#define mask__AUDCFG_FSYN_CFG__REF_CLK_IN__FE900_CLOCK(ip) \
-	(value__AUDCFG_FSYN_CFG__REF_CLK_IN__FE900_CLOCK(ip) << \
-	shift__AUDCFG_FSYN_CFG__REF_CLK_IN(ip))
-#define set__AUDCFG_FSYN_CFG__REF_CLK_IN__FE900_CLOCK(ip) \
-	set__AUDCFG_FSYN_CFG__REF_CLK_IN(ip, \
-	value__AUDCFG_FSYN_CFG__REF_CLK_IN__FE900_CLOCK(ip))
-
-#define value__AUDCFG_FSYN_CFG__REF_CLK_IN__30_MHZ_CLOCK(ip) (ip->ver \
-	< ver__AUDCFG_FSYN__65_3_1 ? 0x0 : (ip->ver < ver__AUDCFG_FSYN__65_3_3 \
-	? 0x1 : 0x0))
-#define mask__AUDCFG_FSYN_CFG__REF_CLK_IN__30_MHZ_CLOCK(ip) \
-	(value__AUDCFG_FSYN_CFG__REF_CLK_IN__30_MHZ_CLOCK(ip) << \
-	shift__AUDCFG_FSYN_CFG__REF_CLK_IN(ip))
-#define set__AUDCFG_FSYN_CFG__REF_CLK_IN__30_MHZ_CLOCK(ip) \
-	set__AUDCFG_FSYN_CFG__REF_CLK_IN(ip, \
-	value__AUDCFG_FSYN_CFG__REF_CLK_IN__30_MHZ_CLOCK(ip))
-
-#define value__AUDCFG_FSYN_CFG__REF_CLK_IN__SYSCLKINALT(ip) (ip->ver < \
-	ver__AUDCFG_FSYN__65_3_1 ? 0x1 : (ip->ver < ver__AUDCFG_FSYN__65_3_3 ? \
-	0x2 : 0x1))
-#define mask__AUDCFG_FSYN_CFG__REF_CLK_IN__SYSCLKINALT(ip) \
-	(value__AUDCFG_FSYN_CFG__REF_CLK_IN__SYSCLKINALT(ip) << \
-	shift__AUDCFG_FSYN_CFG__REF_CLK_IN(ip))
-#define set__AUDCFG_FSYN_CFG__REF_CLK_IN__SYSCLKINALT(ip) \
-	set__AUDCFG_FSYN_CFG__REF_CLK_IN(ip, \
-	value__AUDCFG_FSYN_CFG__REF_CLK_IN__SYSCLKINALT(ip))
 
 
 

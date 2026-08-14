@@ -4,6 +4,36 @@
 	.id = -1,					\
 }
 
+
+#define STLPC_DEVICE(_base, _irq, _irq_level,		\
+	_no_hw_req, _need_wdt_reset, _clk_id)		\
+{							\
+	.name = "stlpc",				\
+	.id = -1,					\
+	.num_resources  = 2,				\
+	.dev = {					\
+		.power.can_wakeup = 1,			\
+		.platform_data = &(struct plat_lpc_data)\
+		{					\
+			.clk_id = _clk_id,		\
+			.irq_edge_level = (_irq_level), \
+			.no_hw_req = (_no_hw_req),	\
+			.need_wdt_reset = (_need_wdt_reset),\
+		},					\
+	},						\
+	.resource = (struct resource[]) {		\
+		{					\
+			.start  = _base,		\
+			.end    = _base + 0xfff,	\
+			.flags  = IORESOURCE_MEM	\
+		}, {					\
+			.start  = _irq,			\
+			.end    = _irq,			\
+			.flags  = IORESOURCE_IRQ	\
+		}					\
+	},						\
+}
+
 #define STLIRC_DEVICE(_mem_start, _irq, _wake_irq)	\
 {							\
 	.name = "lirc",					\
@@ -46,6 +76,26 @@
 	},								\
 }
 
+#define STPIO10_DEVICE(_base, _irq, _start_pio, _num_pio)		\
+{									\
+	.name		= "stpio10",					\
+	.id		= -1,						\
+	.num_resources	= 2,						\
+	.resource	= (struct resource[]) {				\
+		{							\
+			.start	= _base,				\
+			.end	= _base + 0xffff,			\
+			.flags	= IORESOURCE_MEM			\
+		}, {							\
+			.start	= _irq,					\
+			.flags	= IORESOURCE_IRQ			\
+		}							\
+	},								\
+	.dev.platform_data = &(struct stpio10_data) {			\
+		.start_pio	= _start_pio,				\
+		.num_pio	= _num_pio,				\
+	},								\
+}
 
 #define STASC_DEVICE(_base, _irq, _fdma_req_rx, _fdma_req_tx,		\
 		_pio_port, _ptx, _prx, _pcts, _prts, _dptx, _dprx,	\
@@ -138,32 +188,33 @@
 	},								\
 	.num_resources = 6,						\
 	.resource = (struct resource[]) {				\
-		[0] = {							\
+		{							\
+			.name  = "ehci",				\
 			.start = _eh_base,				\
 			.end   = _eh_base + 0xff,			\
 			.flags = IORESOURCE_MEM,			\
-		},							\
-		[1] = {							\
+		}, {							\
+			.name  = "ehci",				\
 			.start = _eh_irq,				\
 			.end   = _eh_irq,				\
 			.flags = IORESOURCE_IRQ,			\
-		},							\
-		[2] = {							\
+		}, {							\
+			.name  = "ohci",				\
 			.start = _oh_base,				\
 			.end   = _oh_base + 0xff,			\
 			.flags = IORESOURCE_MEM,			\
-		},							\
-		[3] = {							\
+		}, {							\
+			.name  = "ohci",				\
 			.start = _oh_irq,				\
 			.end   = _oh_irq,				\
 			.flags = IORESOURCE_IRQ,			\
-		},							\
-		[4] = {							\
+		}, {							\
+			.name  = "wrapper",				\
 			.start = _wrapper_base,				\
 			.end   = _wrapper_base + 0xff,			\
 			.flags = IORESOURCE_MEM,			\
-		},							\
-		[5] = {							\
+		}, {							\
+			.name = "protocol",				\
 			.start = _protocol_base,			\
 			.end   = _protocol_base + 0xff,			\
 			.flags = IORESOURCE_MEM,			\
@@ -258,50 +309,3 @@
 		}							\
 	}								\
 }
-
-
-#define PCI_DEVICE(_emiss_addr, _ahb_pci_addr, _pci_window_addr, _pci_window_size, _dma_irq, _irq_serr) \
-{											\
-	.name = "pci_stm",								\
-	.id = 0,									\
-	.num_resources = 6,								\
-	.resource = (struct resource[]) {						\
-		[0] = {									\
-			.start = _emiss_addr,						\
-			.end = (_emiss_addr) + 0x17fc,					\
-			.flags = IORESOURCE_MEM,					\
-		},									\
-		[1] = {									\
-			.start = _ahb_pci_addr,						\
-			.end = (_ahb_pci_addr) + 0xff,					\
-			.flags = IORESOURCE_MEM,					\
-		},									\
-		[2] = {									\
-			.start = _pci_window_addr,					\
-			.end = (_pci_window_addr) + (_pci_window_size) - 1,		\
-			.flags = IORESOURCE_MEM,					\
-		},									\
-		[3] = {									\
-			.start = 0x1024,						\
-			.end = 0xffff,							\
-			.flags = IORESOURCE_IO,						\
-		},									\
-		[4] = {									\
-				.name = "PCI DMA",					\
-				.start = _dma_irq,					\
-				.end = _dma_irq,					\
-				.flags= IORESOURCE_IRQ,					\
-		},									\
-		[5] = {									\
-				.name = "PCI SERR",					\
-				.start = _irq_serr,					\
-				.end = _irq_serr,					\
-				.flags= IORESOURCE_IRQ,					\
-		}									\
-	}										\
-}
-
-
-
-
-

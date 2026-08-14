@@ -21,13 +21,14 @@
 #include <linux/clk.h>
 #include <linux/hardirq.h>
 #include <linux/jiffies.h>
+#include <linux/module.h>
 #include <asm/system.h>
 #include <asm/cpu/cacheflush.h>
 #include <asm/io.h>
 #include <asm-generic/bug.h>
 #include <asm/pm.h>
 
-#include <linux/stm/pm.h>
+#include <linux/stm/pm_notify.h>
 
 #undef  dbg_print
 
@@ -58,6 +59,7 @@ static int sh4_suspend_enter(suspend_state_t state)
 {
 	unsigned long flags;
 	unsigned long instr_tbl, instr_tbl_end;
+	enum stm_notify_return_e stm_ret_notify;
 
 	data->l_p_j = _10_ms_lpj();
 
@@ -80,6 +82,21 @@ static int sh4_suspend_enter(suspend_state_t state)
 
 	BUG_ON(in_irq());
 
+stm_again_suspend:
+	stm_ret_notify = stm_pm_prepare_enter(state == PM_SUSPEND_STANDBY ?
+		STM_SUSPEND : STM_MEMSUSPEND);
+
+	if (stm_ret_notify == STM_RET_ERROR)
+		goto stm_skip_suspend;
+
+stm_again_suspend_noirq:
+	stm_ret_notify = stm_pm_prepare_enter_noirq(
+		state == PM_SUSPEND_STANDBY ?
+		STM_SUSPEND : STM_MEMSUSPEND);
+
+	if (stm_ret_notify == STM_RET_ERROR)
+		goto stm_skip_suspend_noirq;
+
 	wokenup_by = sh4_suspend(data, instr_tbl, instr_tbl_end);
 
 /*
@@ -87,6 +104,18 @@ static int sh4_suspend_enter(suspend_state_t state)
  */
 	if (data->evt_to_irq)
 		wokenup_by = data->evt_to_irq(wokenup_by);
+
+stm_skip_suspend_noirq:
+	stm_ret_notify = stm_pm_post_enter_noirq(state == PM_SUSPEND_STANDBY ?
+		STM_SUSPEND : STM_MEMSUSPEND, wokenup_by);
+	if (stm_ret_notify == STM_RET_AGAIN)
+		goto stm_again_suspend_noirq;
+
+stm_skip_suspend:
+	stm_ret_notify = stm_pm_post_enter(state == PM_SUSPEND_STANDBY ?
+		STM_SUSPEND : STM_MEMSUSPEND, wokenup_by);
+	if (stm_ret_notify == STM_RET_AGAIN)
+		goto stm_again_suspend;
 
 	BUG_ON(in_irq());
 
@@ -96,15 +125,6 @@ static int sh4_suspend_enter(suspend_state_t state)
 
 	return 0;
 }
-
-#ifndef CONFIG_CPU_ST40_300
-static void sleep_on_idle(void)
-{
-	asm volatile ("sleep	\n":::"memory");
-}
-#else
-#define sleep_on_idle	NULL
-#endif
 
 static ssize_t power_wokenupby_show(struct kset *subsys, char *buf)
 {
@@ -125,11 +145,6 @@ int __init sh4_suspend_register(struct sh4_suspend_t *pdata)
 
 	if (!pdata)
 		return -EINVAL;
-/*	the idle loop calls the sleep instruction
- *	but platform specific code (in the suspend_platform_setup
- *	implementation) could set a different 'on idle' action
- */
-	pm_idle = sleep_on_idle;
 	data = pdata;
 	data->ops.enter = sh4_suspend_enter;
 	if (data->stby_tbl && data->stby_size)

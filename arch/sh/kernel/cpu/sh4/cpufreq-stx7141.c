@@ -20,12 +20,11 @@
 #include <linux/cpumask.h>
 #include <linux/smp.h>
 #include <linux/sched.h>	/* set_cpus_allowed() */
-#include <linux/stm/pm.h>
+#include <linux/io.h>
+#include <linux/stm/clk.h>
 
 #include <asm/processor.h>
 #include <asm/freq.h>
-#include <asm/io.h>
-#include <asm/clock.h>
 
 #ifdef CONFIG_STM_CPU_FREQ_OBSERVE
 #include <linux/stm/sysconf.h>

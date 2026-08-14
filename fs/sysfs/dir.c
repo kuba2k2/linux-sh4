@@ -370,6 +370,9 @@ struct sysfs_dirent *sysfs_new_dirent(const char *name, umode_t mode, int type)
 	}
 
 	sd = kmem_cache_zalloc(sysfs_dir_cachep, GFP_KERNEL);
+
+	memleak_not_leak(sd);
+
 	if (!sd)
 		goto err_out1;
 

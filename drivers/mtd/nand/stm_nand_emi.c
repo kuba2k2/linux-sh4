@@ -12,6 +12,8 @@
  *  ------------------------------------------------------------------------
  *
  *  Changelog:
+  *	2009-11-17 Angus Clark <angus.clark@st.com>
+ *		- Handle different EMI clock names
  *      2009-03-09 Angus Clark <Angus.Clark@st.com>
  *              - moved EMI configuration from SoC setup to device probe
  *              - updated timing specification
@@ -407,7 +409,7 @@ static void nand_write_buf_cached_block(struct mtd_info *mtd,
 	while (len > 0) {
 		local_irq_save(irq_flags);
 		memcpy_toio(data->io_data, buf, min(len, CACHEDIO_BLOCK_SIZE));
-		__flush_purge_region(data->io_data, CACHEDIO_BLOCK_SIZE);
+		dma_cache_wback_inv(data->io_data, CACHEDIO_BLOCK_SIZE);
 		local_irq_restore(irq_flags);
 
 		buf += CACHEDIO_BLOCK_SIZE;
@@ -424,7 +426,7 @@ static void nand_read_buf_cached_block(struct mtd_info *mtd,
 
 	while (len > 0) {
 		local_irq_save(irq_flags);
-		__flush_invalidate_region(data->io_data, CACHEDIO_BLOCK_SIZE);
+		dma_cache_inv(data->io_data, CACHEDIO_BLOCK_SIZE);
 		memcpy_fromio(buf, data->io_data,
 			      min(len, CACHEDIO_BLOCK_SIZE));
 		local_irq_restore(irq_flags);
@@ -470,7 +472,6 @@ static int nand_device_ready(struct mtd_info *mtd)
 /* Configure EMI Bank for NAND access */
 static int nand_config_emi(int bank, struct nand_timing_data *td)
 {
-	uint32_t emi_clk;
 	uint32_t emi_t_ns;
 	uint32_t emi_p_ns;
 
@@ -483,6 +484,13 @@ static int nand_config_emi(int bank, struct nand_timing_data *td)
 	uint32_t bus_release;
 	uint32_t wait_active_low;
 
+	const char * const clk_names[] = {"emi_master",
+					  "emi",
+					  "CLKA_EMI_MASTER",
+					  NULL};
+	const char * const *c = clk_names;
+	struct clk *emi_clk;
+
 	printk(KERN_INFO NAME ": Configuring EMI Bank %d for NAND access\n",
 	       bank);
 
@@ -492,9 +500,14 @@ static int nand_config_emi(int bank, struct nand_timing_data *td)
 		return 1;
 	}
 
-	/* Timings set in number of clock cycles */
-	emi_clk = clk_get_rate(clk_get(NULL, "emi_master"));
-	emi_t_ns = 1000000000UL / emi_clk;
+	/* Timings set in terms of EMI clock... */
+	do {
+		emi_clk = clk_get(NULL, *c);
+	} while ((!emi_clk || IS_ERR(emi_clk)) && *(++c) != NULL);
+
+	BUG_ON(!emi_clk || IS_ERR(emi_clk));
+
+	emi_t_ns = 1000000000UL / clk_get_rate(emi_clk);
 	emi_p_ns = emi_t_ns / 2;
 
 	/* Convert nand timings to EMI compatible values */

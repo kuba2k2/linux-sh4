@@ -264,6 +264,7 @@ int kobject_set_name(struct kobject * kobj, const char * fmt, ...)
 	 * First, try the static array 
 	 */
 	va_start(args,fmt);
+
 	need = vsnprintf(kobj->name,limit,fmt,args);
 	va_end(args);
 	if (need < limit) 
@@ -274,6 +275,7 @@ int kobject_set_name(struct kobject * kobj, const char * fmt, ...)
 		 */
 		limit = need + 1;
 		name = kmalloc(limit,GFP_KERNEL);
+		memleak_not_leak(name);
 		if (!name) {
 			error = -ENOMEM;
 			goto Done;
@@ -536,6 +538,8 @@ struct kobject *kobject_kset_add_dir(struct kset *kset,
 		return NULL;
 
 	k = kzalloc(sizeof(*k), GFP_KERNEL);
+
+	memleak_not_leak(k);
 	if (!k)
 		return NULL;
 

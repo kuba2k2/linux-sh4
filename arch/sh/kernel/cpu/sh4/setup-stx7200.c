@@ -407,13 +407,25 @@ static struct platform_device sata_device[2] = {
 void __init stx7200_configure_sata(unsigned int port)
 {
 	static int initialised_phy;
-	struct sysconf_field *sc;
 
 	if ((cpu_data->cut_major >= 3) && (!initialised_phy)) {
+		struct stm_sata_miphy miphy = {
+			.out = sysconf_claim(SYS_CFG, 33, 0, 5, "SATA"),
+			.tms = (1 << 5),
+			.trstn = (1 << 4),
+			.tdi_high = (1 << 1),
+			.tdi_low = (0 << 1),
+			.tck_high = (1 << 0),
+			.tck_low = (0 << 0),
+			.in_tdo = sysconf_claim(SYS_STA, 0, 1, 1, "SATA"),
+		};
+		struct sysconf_field *sc;
+
 		sc = sysconf_claim(SYS_CFG, 33, 6, 6, "SATA");
 		sysconf_write(sc, 1);
 
-		stm_sata_miphy_init();
+		stm_sata_miphy_init(&miphy, 0);
+
 		initialised_phy = 1;
 	}
 
@@ -786,37 +798,6 @@ void stx7200_configure_pwm(struct plat_stm_pwm_data *data)
 	platform_device_register(&stm_pwm_device);
 }
 
-/* SH-RTC resources ----------------------------------------------------------- */
-static struct resource rtc_resource[]= {
-        [0] = {
-		.start = 0xffc80000,
-		.end   = 0xffc80000 + 0x3c,
-	        .flags = IORESOURCE_IO
-	},
-	[1] = { /* periodic irq */
-		.start = 21,
-		.end   = 21,
-	        .flags = IORESOURCE_IRQ
-	},
-	[2] = { /* carry irq */
-		.start = 22,
-		.end   = 22,
-	        .flags = IORESOURCE_IRQ
-	},
-	[3] = { /* alarm irq */
-		.start = 20,
-		.end   = 20,
-	        .flags = IORESOURCE_IRQ
-	},
-};
-
-static struct platform_device rtc_device = {
-	.name           = "sh-rtc",
-	.id             = -1,
-	.num_resources  = ARRAY_SIZE(rtc_resource),
-	.resource       = rtc_resource,
-};
-
 /* LiRC resources ---------------------------------------------------------- */
 static struct lirc_pio lirc_pios[] = {
 	[0] = {
@@ -1099,12 +1080,6 @@ void __init stx7200_early_device_init(void)
 	 * clock which is derived from the SATA clock. */
 	ctrl_outl(0, 0xFD701048);
 
-	/* Configure the ST40 RTC to source its clock from clockgenB.
-	 * In theory this should be board specific, but so far nobody
-	 * has ever done this. */
-	sc = sysconf_claim(SYS_CFG, 8, 1, 1, "rtc");
-	sysconf_write(sc, 1);
-
 	/* We haven't configured the LPC, so the sleep instruction may
 	 * do bad things. Thus we disable it here. */
 	disable_hlt();
@@ -1147,16 +1122,20 @@ postcore_initcall(stx7200_postcore_setup);
 
 static struct platform_device emi = STEMI();
 
+static struct platform_device stx7200_lpc =
+	STLPC_DEVICE(0xfd008000, ILC_IRQ(120), IRQ_TYPE_EDGE_FALLING,
+			0, 1, "CLKB_LPC");
+
 static struct platform_device *stx7200_devices[] __initdata = {
 	&stx7200_fdma_devices[0],
 	/* &stx7200_fdma_devices[1], */
 	&stx7200_fdma_xbar_device,
 	&sysconf_device,
 	&ilc3_device,
-        &rtc_device,
 	&hwrandom_rng_device,
 	&devrandom_rng_device,
 	&emi,
+	&stx7200_lpc,
 };
 
 #include "./platform-pm-stx7200.c"
@@ -1179,35 +1158,18 @@ enum {
 	UNUSED = 0,
 
 	/* interrupt sources */
-	TMU0, TMU1, TMU2_TUNI, TMU2_TICPI,
-	RTC_ATI, RTC_PRI, RTC_CUI,
-	SCIF_ERI, SCIF_RXI, SCIF_BRI, SCIF_TXI,
-	WDT,
-	HUDI,
-
-	/* interrupt groups */
-	TMU2, RTC, SCIF,
+	TMU0, TMU1, TMU2, RTC, SCIF, WDT, HUDI,
 };
 
 static struct intc_vect vectors[] = {
-	INTC_VECT(TMU0, 0x400), INTC_VECT(TMU1, 0x420),
-	INTC_VECT(TMU2_TUNI, 0x440), INTC_VECT(TMU2_TICPI, 0x460),
-	INTC_VECT(RTC_ATI, 0x480), INTC_VECT(RTC_PRI, 0x4a0),
-	INTC_VECT(RTC_CUI, 0x4c0),
-	INTC_VECT(SCIF_ERI, 0x4e0), INTC_VECT(SCIF_RXI, 0x500),
-	INTC_VECT(SCIF_BRI, 0x520), INTC_VECT(SCIF_TXI, 0x540),
+	INTC_VECT(TMU0, 0x400),
+	INTC_VECT(TMU1, 0x420),
+	INTC_VECT(TMU2, 0x440), INTC_VECT(TMU2, 0x460),
+	INTC_VECT(RTC, 0x480), INTC_VECT(RTC, 0x4a0), INTC_VECT(RTC, 0x4c0),
+	INTC_VECT(SCIF, 0x4e0), INTC_VECT(SCIF, 0x500),
+		INTC_VECT(SCIF, 0x520), INTC_VECT(SCIF, 0x540),
 	INTC_VECT(WDT, 0x560),
 	INTC_VECT(HUDI, 0x600),
-};
-
-static struct intc_group groups[] = {
-	INTC_GROUP(TMU2, TMU2_TUNI, TMU2_TICPI),
-	INTC_GROUP(RTC, RTC_ATI, RTC_PRI, RTC_CUI),
-	INTC_GROUP(SCIF, SCIF_ERI, SCIF_RXI, SCIF_BRI, SCIF_TXI),
-};
-
-static struct intc_prio priorities[] = {
-	INTC_PRIO(SCIF, 3),
 };
 
 static struct intc_prio_reg prio_registers[] = {
@@ -1217,8 +1179,8 @@ static struct intc_prio_reg prio_registers[] = {
 	{ 0xffd0000c, 0, 16, 4, /* IPRC */ {    0,    0,    0,  HUDI } },
 };
 
-static DECLARE_INTC_DESC(intc_desc, "stx7200", vectors, groups,
-			 priorities, NULL, prio_registers, NULL);
+static DECLARE_INTC_DESC(intc_desc, "stx7200", vectors, NULL,
+			 NULL, prio_registers, NULL);
 
 void __init plat_irq_setup(void)
 {

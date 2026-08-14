@@ -48,20 +48,23 @@ static struct plat_ssc_data ssc_private_info = {
 	.capability =
 	    ssc0_has(SSC_I2C_CAPABILITY) |
 	    ssc1_has(SSC_I2C_CAPABILITY) |
-	    ssc2_has(SSC_I2C_CAPABILITY) | ssc3_has(SSC_I2C_CAPABILITY),
-	.routing = SSC3_SCLK_PIO3_6 | SSC3_MTSR_PIO3_7 | SSC3_MRST_PIO3_7,
+	    ssc2_has(SSC_I2C_CAPABILITY) |
+	    ssc3_has(SSC_I2C_CAPABILITY),
+	.routing =
+		SSC2_SCLK_PIO3_4 | SSC2_MTSR_PIO3_5 |
+		SSC3_SCLK_PIO3_6 | SSC3_MTSR_PIO3_7,
 };
 
 static struct usb_init_data usb_init[2] __initdata = {
 	{
 	 .oc_en = 1,
-	 .oc_actlow = 0,
+	 .oc_actlow = 1,
 	 .oc_pinsel = USB0_OC_PIO4_4,
 	 .pwr_en = 1,
 	 .pwr_pinsel = USB0_PWR_PIO4_5,
 	 }, {
 	     .oc_en = 1,
-	     .oc_actlow = 0,
+	     .oc_actlow = 1,
 	     .oc_pinsel = USB1_OC_PIO4_6,
 	     .pwr_en = 1,
 	     .pwr_pinsel = USB1_PWR_PIO4_7,
@@ -210,7 +213,7 @@ lirc_scd_t lirc_scd = {
 
 static int __init device_init(void)
 {
-	stx7105_configure_sata();
+	stx7105_configure_sata(0);
 	stx7105_configure_pwm(&pwm_private_info);
 	stx7105_configure_ssc(&ssc_private_info);
 
@@ -222,7 +225,7 @@ static int __init device_init(void)
 	phy_mode2 = stpio_request_pin(7, 2, "PhyMode2Sel", STPIO_OUT);
 	phy_reset = stpio_request_pin(7, 3, "ResetMII", STPIO_OUT);
 
-	stx7105_configure_ethernet(0, 0, 0, 0, 1, 0);
+	stx7105_configure_ethernet(0, stx7105_ethernet_mii, 1, 0, 0, 0);
 
 	stx7105_configure_lirc(&lirc_scd);
 
@@ -231,17 +234,12 @@ static int __init device_init(void)
 
 arch_initcall(device_init);
 
-#ifndef CONFIG_GENERIC_IOMAP
 static void __iomem *mb839_ioport_map(unsigned long port, unsigned int size)
 {
-	/* However picking somewhere safe isn't as easy as you might think.
-	 * I used to use external ROM, but that can cause problems if you are
-	 * in the middle of updating Flash. So I'm now using the processor core
-	 * version register, which is guaranted to be available, and non-writable.
-	 */
-	return (void __iomem *)CCN_PVR;
+	/* Shouldn't be here! */
+	BUG();
+	return NULL;
 }
-#endif
 
 static void __init mb839_init_irq(void)
 {
@@ -251,5 +249,9 @@ static void __init mb839_init_irq(void)
 }
 
 struct sh_machine_vector mv_mb839 __initmv = {
-	STM_MACHINE_VEC(mb839)
+	.mv_name = "mb839",
+	.mv_setup = mb839_setup,
+	.mv_nr_irqs = NR_IRQS,
+	.mv_init_irq = mb839_init_irq,
+	.mv_ioport_map = mb839_ioport_map,
 };

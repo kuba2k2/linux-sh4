@@ -4,12 +4,26 @@
 #include <linux/lirc.h>
 #include <linux/compiler.h>
 
+/* Private data for LPC device driver */
+struct plat_lpc_data {
+	unsigned int no_hw_req		:1;	/* iomem in sys/serv 5197 */
+	unsigned int need_wdt_reset	:1;	/* W/A on 7141 */
+	unsigned int irq_edge_level;
+	char *clk_id;
+};
+
+/* Private platform data for the stpio10 driver */
+struct stpio10_data {
+	int start_pio;
+	int num_pio;
+};
+
 /* This is the private platform data for the ssc driver */
 struct ssc_pio_t {
 	struct {
 		unsigned char pio_port;
 		unsigned char pio_pin;
-	} pio[3]; /* clk, in, out */
+	} pio[3]; /* clk, out, in */
 	int clk_unidir;
 	struct stpio_pin* clk;
 	struct stpio_pin* sdout;
@@ -49,7 +63,7 @@ struct ssc_pio_t {
 #define SSC_NO_PIO	0xff
 
 struct plat_ssc_data {
-	unsigned short		capability;	/* bitmask on the ssc capability */
+	unsigned long		capability;	/* SSC bitmap capability */
 	unsigned long		routing;
 	/* chip-select for SPI bus (struct spi_device *spi) -> (void *)*/
 	void (*spi_chipselects[])(void *spi, int is_on);
@@ -63,36 +77,41 @@ struct plat_ssc_data {
 #endif
 
 #ifdef CONFIG_CPU_SUBTYPE_STX7105
-#define SSC_SCLK_SHIFT(n)	(0+(n*6))
-#define SSC_MTSR_SHIFT(n)	(2+(n*6))
-#define SSC_MRST_SHIFT(n)	(4+(n*6))
 
-#define SSC2_SCLK_PIO3_4	(0 << SSC_SCLK_SHIFT(2))
-#define SSC2_SCLK_PIO12_0	(2 << SSC_SCLK_SHIFT(2))
-#define SSC2_SCLK_PIO13_4	(3 << SSC_SCLK_SHIFT(2))
+#define STX7105_SSC_SHIFT(ssc, pin)	(((ssc) * 6) + ((pin) * 2))
 
-#define SSC2_MTSR_PIO3_5	(0 << SSC_MTSR_SHIFT(2))
-#define SSC2_MTSR_PIO12_1	(1 << SSC_MTSR_SHIFT(2))
-#define SSC2_MTSR_PIO13_5	(2 << SSC_MTSR_SHIFT(2))
+#define SSC2_SCLK_PIO2_4	(0 << STX7105_SSC_SHIFT(2, 0)) /* 7106 only! */
+#define SSC2_SCLK_PIO3_4	(1 << STX7105_SSC_SHIFT(2, 0))
+#define SSC2_SCLK_PIO12_0	(2 << STX7105_SSC_SHIFT(2, 0))
+#define SSC2_SCLK_PIO13_4	(3 << STX7105_SSC_SHIFT(2, 0))
 
-#define SSC2_MRST_PIO2_0	(0 << SSC_MRST_SHIFT(2))
-#define SSC2_MRST_PIO3_5	(1 << SSC_MRST_SHIFT(2))
-#define SSC2_MRST_PIO12_1	(2 << SSC_MRST_SHIFT(2))
-#define SSC2_MRST_PIO13_5	(3 << SSC_MRST_SHIFT(2))
+#define SSC2_MTSR_PIO2_0	(0 << STX7105_SSC_SHIFT(2, 1))
+#define SSC2_MTSR_PIO3_5	(1 << STX7105_SSC_SHIFT(2, 1))
+#define SSC2_MTSR_PIO12_1	(2 << STX7105_SSC_SHIFT(2, 1))
+#define SSC2_MTSR_PIO13_5	(3 << STX7105_SSC_SHIFT(2, 1))
 
-#define SSC3_SCLK_PIO3_6	(0 << SSC_SCLK_SHIFT(3))
-#define SSC3_SCLK_PIO13_2	(1 << SSC_SCLK_SHIFT(3))
-#define SSC3_SCLK_PIO13_6	(2 << SSC_SCLK_SHIFT(3))
+#define SSC2_MRST_PIO2_0	(0 << STX7105_SSC_SHIFT(2, 2))
+#define SSC2_MRST_PIO3_5	(1 << STX7105_SSC_SHIFT(2, 2))
+#define SSC2_MRST_PIO12_1	(2 << STX7105_SSC_SHIFT(2, 2))
+#define SSC2_MRST_PIO13_5	(3 << STX7105_SSC_SHIFT(2, 2))
 
-#define SSC3_MTSR_PIO3_7	(0 << SSC_MTSR_SHIFT(3))
-#define SSC3_MTSR_PIO13_3	(1 << SSC_MTSR_SHIFT(3))
-#define SSC3_MTSR_PIO13_7	(2 << SSC_MTSR_SHIFT(3))
+#define SSC3_SCLK_PIO2_7	(0 << STX7105_SSC_SHIFT(3, 0)) /* 7106 only! */
+#define SSC3_SCLK_PIO3_6	(1 << STX7105_SSC_SHIFT(3, 0))
+#define SSC3_SCLK_PIO13_2	(2 << STX7105_SSC_SHIFT(3, 0))
+#define SSC3_SCLK_PIO13_6	(3 << STX7105_SSC_SHIFT(3, 0))
 
-#define SSC3_MRST_PIO2_1	(0 << SSC_MRST_SHIFT(3))
-#define SSC3_MRST_PIO3_7	(1 << SSC_MRST_SHIFT(3))
-#define SSC3_MRST_PIO13_3	(2 << SSC_MRST_SHIFT(3))
-#define SSC3_MRST_PIO13_7	(3 << SSC_MRST_SHIFT(3))
+#define SSC3_MTSR_PIO2_1	(0 << STX7105_SSC_SHIFT(3, 1))
+#define SSC3_MTSR_PIO3_7	(1 << STX7105_SSC_SHIFT(3, 1))
+#define SSC3_MTSR_PIO13_3	(2 << STX7105_SSC_SHIFT(3, 1))
+#define SSC3_MTSR_PIO13_7	(3 << STX7105_SSC_SHIFT(3, 1))
+
+#define SSC3_MRST_PIO2_1	(0 << STX7105_SSC_SHIFT(3, 2))
+#define SSC3_MRST_PIO3_7	(1 << STX7105_SSC_SHIFT(3, 2))
+#define SSC3_MRST_PIO13_3	(2 << STX7105_SSC_SHIFT(3, 2))
+#define SSC3_MRST_PIO13_7	(3 << STX7105_SSC_SHIFT(3, 2))
+
 #endif
+
 
 #define SPI_LINE_SHIFT		0x0
 #define SPI_LINE_MASK		0x7
@@ -110,35 +129,44 @@ struct plat_ssc_data {
 #define SPI_NO_CHIPSELECT	(spi_set_cs(19, 7) + 1)
 
 
-#define PCI_PIN_ALTERNATIVE -2 	/* Use alternative PIO rather than default */
-#define PCI_PIN_DEFAULT -1 	/* Use whatever the default is for that pin */
-#define PCI_PIN_UNUSED   0	/* Pin not in use */
+#define PCI_PIN_ALTERNATIVE -3 	/* Use alternative PIO rather than default */
+#define PCI_PIN_DEFAULT     -2 	/* Use whatever the default is for that pin */
+#define PCI_PIN_UNUSED      -1	/* Pin not in use */
 
 /* In the board setup, you can pass in the external interrupt numbers instead
  * if you have wired up your board that way. It has the advantage that the PIO
- * pins freed up can then be used for something else
- */
+ * pins freed up can then be used for something else. */
 struct pci_config_data {
-	int pci_irq[4]; /* PCI_PIN_DEFAULT/PCI_PIN_UNUSED. Other IRQ can be passed in */
-	int serr_irq;   /* As above for SERR */
-	char idsel_lo;	/* Lowest address line connected to an idsel  - slot 0 */
-	char idsel_hi;	/* Highest address line connected to an idsel - slot n */
-	char req_gnt[4]; /* Set to PCI_PIN_DEFAULT if the corresponding req/gnt lines are in use */
-	unsigned long pci_clk; /* PCI clock in Hz. If zero default to 33MHz */
+	/* PCI_PIN_DEFAULT/PCI_PIN_UNUSED. Other IRQ can be passed in */
+	int pci_irq[4];
+	/* As above for SERR */
+	int serr_irq;
+	/* Lowest address line connected to an idsel  - slot 0 */
+	char idsel_lo;
+	/* Highest address line connected to an idsel - slot n */
+	char idsel_hi;
+	/* Set to PCI_PIN_DEFAULT if the corresponding req/gnt lines are
+	 * in use */
+	char req_gnt[4];
+	/* PCI clock in Hz. If zero default to 33MHz */
+	unsigned long pci_clk;
 
-	/* If you supply a pci_reset() function, that will be used to reset the
-	 * PCI bus.  Otherwise it is assumed that the reset is done via PIO,
-	 * the number is specified here. Specify -EINVAL if no PIO reset is
-	 * required either, for example if the PCI reset is done as part of
-	 * power on reset.
-	 */
-	unsigned pci_reset_pio;
+	/* If you supply a pci_reset() function, that will be used to reset
+	 * the PCI bus.  Otherwise it is assumed that the reset is done via
+	 * PIO, the number is specified here. Specify -EINVAL if no PIO reset
+	 * is required either, for example if the PCI reset is done as part
+	 * of power on reset. */
+	unsigned pci_reset_gpio;
 	void (*pci_reset)(void);
 
-	/* Various PCI tuning parameters. Set by SOC layer. You don't have to specify
-	 * these as the defaults are usually fine. However, if you need to change them, you
-	 * can set ad_override_default and plug in your own values
-	 */
+	/* You may define a PCI clock name. If NULL it will fall
+	 * back to "pci" */
+	const char *clk_name;
+
+	/* Various PCI tuning parameters. Set by SOC layer. You don't have
+	 * to specify these as the defaults are usually fine. However, if
+	 * you need to change them, you can set ad_override_default and
+	 * plug in your own values. */
 	unsigned ad_threshold:4;
 	unsigned ad_chunks_in_msg:5;
 	unsigned ad_pcks_in_chunk:5;
@@ -146,14 +174,15 @@ struct pci_config_data {
 	unsigned ad_posted:1;
 	unsigned ad_max_opcode:4;
 	unsigned ad_read_ahead:1;
+	/* Set to override default values for your board */
+	unsigned ad_override_default:1;
 
-	unsigned ad_override_default:1; /* Set to override default values for your board */
-
-	/* Cut3 7105/ cut 2 7141 connected req0 pin to req3 to work around some
-	 * problems with nand. This bit will be auto-probed by the chip layer,
-	 * the board layer should NOT have to set this
-	 */
+	/* Some SOCs have req0 pin connected to req3 signal to work around
+	 * some problems with NAND. Also the PCI_NOT_EMI bit should NOT be
+	 * set sometimes. These bits will be set by the chip layer, the
+	 * board layer should NOT touch this. */
 	unsigned req0_to_req3:1;
+	unsigned req0_emi:1;
 };
 
 u8 pci_synopsys_inb(unsigned long port);
@@ -181,7 +210,7 @@ void pci_synopsys_outsw(unsigned long port, const void *src, unsigned long count
 void pci_synopsys_outsl(unsigned long port, const void *src, unsigned long count);
 
 /* Macro used to fill in the IO machine vector at the board level */
-#ifdef CONFIG_SH_ST_SYNOPSYS_PCI
+
 /* We have to hook all the in/out functions as they cannot be memory
  * mapped with the synopsys PCI IP
  *
@@ -189,7 +218,8 @@ void pci_synopsys_outsl(unsigned long port, const void *src, unsigned long count
  * not need the ioport_map function, instead using the generic cookie
  * based implementation.
  */
-#define STM_PCI_IO_MACHINE_VEC(board)		\
+#ifdef CONFIG_SH_ST_SYNOPSYS_PCI
+#define STM_PCI_IO_MACHINE_VEC			\
 	.mv_inb = pci_synopsys_inb,		\
         .mv_inw = pci_synopsys_inw,		\
         .mv_inl = pci_synopsys_inl,		\
@@ -209,15 +239,8 @@ void pci_synopsys_outsl(unsigned long port, const void *src, unsigned long count
         .mv_outsw = pci_synopsys_outsw,		\
         .mv_outsl = pci_synopsys_outsl,
 #else
-#define STM_PCI_IO_MACHINE_VEC(board)	board##_ioport_map,
+#define STM_PCI_IO_MACHINE_VEC
 #endif
-
-#define STM_MACHINE_VEC(board)				\
-	.mv_name		= #board,		\
-	.mv_setup		= board##_setup,	\
-	.mv_nr_irqs		= NR_IRQS,		\
-	.mv_init_irq		= board##_init_irq,	\
-	STM_PCI_IO_MACHINE_VEC(board)
 
 /* Private data for the SATA driver */
 struct plat_sata_data {
@@ -225,6 +248,22 @@ struct plat_sata_data {
 	unsigned long pc_glue_logic_init;
 	unsigned int only_32bit;
 };
+
+/* MIPHY initialization routine */
+struct stm_sata_miphy {
+	int dual_not_single:1;
+	/* Soft jtag bits */
+	struct sysconf_field *out;  /* Sysconf field with output bits */
+	unsigned long tms; /* Bit masks for the "out" field */
+	unsigned long trstn;
+	unsigned long tdi_high;
+	unsigned long tdi_low;
+	unsigned long tck_high;
+	unsigned long tck_low;
+	struct sysconf_field *in_tdo; /* Just one bit, so defined as a field */
+};
+void stm_sata_miphy_init(struct stm_sata_miphy *miphy, int lane);
+
 
 /* Private data for the PWM driver */
 struct plat_stm_pwm_data {
@@ -234,6 +273,8 @@ struct plat_stm_pwm_data {
 
 #define PLAT_STM_PWM_OUT0	(1<<0)
 #define PLAT_STM_PWM_OUT1	(1<<1)
+#define PLAT_STM_PWM_OUT2	(1<<2)
+#define PLAT_STM_PWM_OUT3	(1<<3)
 
 #ifdef CONFIG_CPU_SUBTYPE_STX7105
 #define PWM_OUT0_PIO4_4		(0 << 0)
@@ -326,9 +367,9 @@ struct plat_usb_data {
  * struct usb_init_data - initialisation data for a USB port
  * @oc_en: enable OC detection (0 or 1)
  * @oc_actlow: whether OC detection is active low (0 or 1)
- * @oc_pinsel: use alternate pin for OC detection (0 or 1)
+ * @oc_pinsel: pin to be used for OC detection (defined below)
  * @pwr_en: enable power enable (0 or 1)
- * @pwr_pinsel: use alternate pin for power enable (0 or 1)
+ * @pwr_pinsel: pin to be used for power enable (defined below)
  */
 struct usb_init_data {
 	char oc_en;
@@ -339,15 +380,17 @@ struct usb_init_data {
 };
 
 #ifdef CONFIG_CPU_SUBTYPE_STX7105
-#define USB0_OC_PIO4_4		0
-#define USB0_OC_PIO12_5		1
-#define USB0_PWR_PIO4_5		0
-#define USB0_PWR_PIO12_6	1
+#define USB0_OC_PIO4_4   0
+#define USB0_OC_PIO12_5  1
+#define USB0_OC_PIO14_4  2 /* 7106 only! */
+#define USB0_PWR_PIO4_5  0
+#define USB0_PWR_PIO12_6 1
+#define USB0_PWR_PIO14_5 2 /* 7106 only! */
 
-#define USB1_OC_PIO4_6		0
-#define USB1_OC_PIO14_6		1
-#define USB1_PWR_PIO4_7		0
-#define USB1_PWR_PIO14_7	1
+#define USB1_OC_PIO4_6   0
+#define USB1_OC_PIO14_6  1
+#define USB1_PWR_PIO4_7  0
+#define USB1_PWR_PIO14_7 1
 #endif
 
 
@@ -419,7 +462,8 @@ struct stasc_uart_data {
 	unsigned char flags;
 };
 
-#define STASC_FLAG_NORTSCTS	1
+#define STASC_FLAG_NORTSCTS	(1 << 0)
+#define STASC_FLAG_TXFIFO_BUG	(1 << 1)
 
 extern int stasc_console_device;
 extern struct platform_device *stasc_configured_devices[];
@@ -479,6 +523,30 @@ struct plat_stmnand_data {
 
 };
 
+void fli7510_early_device_init(void);
+void fli7510_configure_asc(const int *ascs, int num_ascs, int console);
+void fli7510_configure_pwm(struct plat_stm_pwm_data *data);
+void fli7510_configure_ssc(struct plat_ssc_data *data);
+enum fli7510_usb_ovrcur_mode {
+	fli7510_usb_ovrcur_disabled,
+	fli7510_usb_ovrcur_active_high,
+	fli7510_usb_ovrcur_active_low,
+};
+void fli7510_configure_usb(enum fli7510_usb_ovrcur_mode ovrcur_mode);
+void fli7510_configure_pata(int bank, int pc_mode, int irq);
+enum fli7510_ethernet_mode {
+	fli7510_ethernet_mii,
+	fli7510_ethernet_gmii,
+	fli7510_ethernet_rmii,
+	fli7510_ethernet_reverse_mii
+};
+void fli7510_configure_ethernet(enum fli7510_ethernet_mode mode,
+		int ext_clk, int phy_bus);
+void fli7510_configure_lirc(lirc_scd_t *scd);
+void fli7510_configure_pci(struct pci_config_data *pci_conf);
+int fli7510_pcibios_map_platform_irq(struct pci_config_data *pci_config,
+		u8 pin);
+void fli7510_configure_nand(struct platform_device *pdev);
 
 void stx5197_early_device_init(void);
 void stx5197_configure_asc(const int *ascs, int num_ascs, int console);
@@ -487,6 +555,30 @@ void stx5197_configure_ethernet(int rmii, int ext_clk, int phy_bus);
 void stx5197_configure_ssc(struct plat_ssc_data *data);
 void stx5197_configure_pwm(struct plat_stm_pwm_data *data);
 void stx5197_configure_lirc(lirc_scd_t *scd);
+
+void stx5206_early_device_init(void);
+void stx5206_configure_asc(const int *ascs, int num_ascs, int console);
+enum stx5206_ethernet_mode {
+	stx5206_ethernet_mii,
+	stx5206_ethernet_rmii,
+	stx5206_ethernet_reverse_mii
+};
+void stx5206_configure_ethernet(enum stx5206_ethernet_mode mode, int ext_clk,
+		int phy_bus);
+enum stx5206_lirc_rx_mode {
+	stx5206_lirc_rx_disabled,
+	stx5206_lirc_rx_ir,
+	stx5206_lirc_rx_uhf
+};
+void stx5206_configure_lirc(enum stx5206_lirc_rx_mode rx_mode, int tx_enabled,
+		int tx_od_enabled, lirc_scd_t *scd);
+void stx5206_configure_pata(int bank, int pc_mode, int irq);
+void stx5206_configure_pwm(struct plat_stm_pwm_data *data);
+void stx5206_configure_ssc(struct plat_ssc_data *data);
+void stx5206_configure_usb(void);
+void stx5206_configure_pci(struct pci_config_data *pci_conf);
+int stx5206_pcibios_map_platform_irq(struct pci_config_data *pci_config,
+		u8 pin);
 
 void stx7100_early_device_init(void);
 void stb7100_configure_asc(const int *ascs, int num_ascs, int console);
@@ -501,20 +593,124 @@ void stx7100_configure_ethernet(int rmii_mode, int ext_clk, int phy_bus);
 void stx7100_configure_lirc(lirc_scd_t *scd);
 void stx7100_configure_pata(int bank, int pc_mode, int irq);
 
-void stx7105_configure_sata(void);
 void stx7105_early_device_init(void);
 void stx7105_configure_asc(const int *ascs, int num_ascs, int console);
 void stx7105_configure_pwm(struct plat_stm_pwm_data *data);
 void stx7105_configure_ssc(struct plat_ssc_data *data);
 void stx7105_configure_usb(int port, struct usb_init_data *data);
-void stx7105_configure_ethernet(int reverse_mii, int rmii_mode, int mode,
-				int ext_mdio, int ext_clk, int phy_bus);
+enum stx7105_ethernet_mode {
+	stx7105_ethernet_mii,
+	stx7105_ethernet_gmii,
+	stx7105_ethernet_rmii,
+	stx7105_ethernet_reverse_mii
+};
+#define STX7105_ETHERNET_MII1_MDIO_MASK	(1 << 0)
+#define STX7105_ETHERNET_MII1_MDIO_11_0	(0 << 0)
+#define STX7105_ETHERNET_MII1_MDIO_3_4	(1 << 0)
+#define STX7105_ETHERNET_MII1_MDC_MASK	(1 << 1)
+#define STX7105_ETHERNET_MII1_MDC_11_1	(0 << 1)
+#define STX7105_ETHERNET_MII1_MDC_3_5	(1 << 1)
+void stx7105_configure_ethernet(int port, enum stx7105_ethernet_mode mode,
+		int ext_clk, int phy_bus,
+		int mii0_mdint_workaround, int mii1_routing);
 void stx7105_configure_nand(struct platform_device *pdev);
 void stx7105_configure_lirc(lirc_scd_t *scd);
+void stx7105_configure_sata(int port);
 void stx7105_configure_pata(int bank, int pc_mode, int irq);
-void stx7105_configure_audio_pins(int pcmout, int spdif, int pcmin);
+void stx7105_configure_audio_pins(int pcmout1, int pcmout2, int spdif,
+		int pcmin);
 void stx7105_configure_pci(struct pci_config_data *pci_config);
-int  stx7105_pcibios_map_platform_irq(struct pci_config_data *pci_config, u8 pin);
+int stx7105_pcibios_map_platform_irq(struct pci_config_data *pci_config,
+		u8 pin);
+
+void stx7108_early_device_init(void);
+struct stx7108_asc_config {
+	union {
+		struct {
+			enum {
+				stx7108_asc3_txd_pio21_0,
+				stx7108_asc3_txd_pio24_4,
+			} txd;
+			enum {
+				stx7108_asc3_rxd_pio21_1,
+				stx7108_asc3_rxd_pio24_5,
+			} rxd;
+			enum {
+				stx7108_asc3_cts_pio21_4,
+				stx7108_asc3_cts_pio25_0,
+			} cts;
+			enum {
+				stx7108_asc3_rts_pio21_3,
+				stx7108_asc3_cts_pio24_7,
+			} rts;
+		} asc3;
+	} routing;
+	int hw_flow_control:1;
+	int is_console:1;
+};
+void stx7108_configure_asc(int asc, struct stx7108_asc_config *config);
+void stx7108_configure_pwm(struct plat_stm_pwm_data *data);
+struct stx7108_ssc_config {
+	union {
+		struct {
+			enum {
+				stx7108_ssc2_sclk_pio1_3,
+				stx7108_ssc2_sclk_pio14_4
+			} sclk;
+			enum {
+				stx7108_ssc2_mtsr_pio1_4,
+				stx7108_ssc2_mtsr_pio14_5
+			} mtsr;
+			enum {
+				stx7108_ssc2_mrst_pio1_5,
+				stx7108_ssc2_mrst_pio14_6
+			} mrst;
+		} ssc2;
+	} routing;
+	int clk_unidir:1;
+	void (*spi_chipselect)(void *spi, int is_on);
+};
+int stx7108_configure_ssc_i2c(int ssc, struct stx7108_ssc_config *config);
+int stx7108_configure_ssc_spi(int ssc, struct stx7108_ssc_config *config);
+void stx7108_configure_usb(int port);
+void stx7108_configure_sata(int port);
+void stx7108_configure_pata(int bank, int pc_mode, int irq);
+struct stx7108_ethernet_config {
+	enum {
+		stx7108_ethernet_mode_mii,
+		stx7108_ethernet_mode_gmii,
+		stx7108_ethernet_mode_gmii_gtx,
+		stx7108_ethernet_mode_rmii,
+		stx7108_ethernet_mode_reverse_mii
+	} mode;
+	int ext_clk;
+	int phy_bus;
+};
+void stx7108_configure_ethernet(int port,
+		struct stx7108_ethernet_config *config);
+struct stx7108_audio_config {
+	enum {
+		stx7108_audio_pcm_output_disabled,
+		stx7108_audio_pcm_output_2_channels,
+		stx7108_audio_pcm_output_4_channels,
+		stx7108_audio_pcm_output_6_channels,
+		stx7108_audio_pcm_output_8_channels,
+	} pcm_output_mode;
+	int pcm_input_enabled;
+	int spdif_output_enabled;
+};
+void stx7108_configure_audio(struct stx7108_audio_config *config);
+struct stx7108_lirc_config {
+	enum {
+		stx7108_lirc_rx_disabled,
+		stx7108_lirc_rx_mode_ir,
+		stx7108_lirc_rx_mode_uhf
+	} rx_mode;
+	int tx_enabled;
+	int tx_od_enabled;
+	lirc_scd_t *scd;
+};
+void stx7108_configure_lirc(struct stx7108_lirc_config *config);
 
 void stx7111_early_device_init(void);
 void stx7111_configure_asc(const int *ascs, int num_ascs, int console);
@@ -522,7 +718,7 @@ void stx7111_configure_pwm(struct plat_stm_pwm_data *data);
 void stx7111_configure_ssc(struct plat_ssc_data *data);
 void stx7111_configure_usb(int inv_enable);
 void stx7111_configure_ethernet(int en_mii, int sel, int ext_clk, int phy_bus);
-void stx7111_configure_nand(struct plat_stmnand_data *data);
+void stx7111_configure_nand(struct platform_device *pdev);
 void stx7111_configure_lirc(lirc_scd_t *scd);
 void stx7111_configure_pci(struct pci_config_data *pci_config);
 int  stx7111_pcibios_map_platform_irq(struct pci_config_data *pci_config, u8 pin);
@@ -538,6 +734,7 @@ void stx7141_configure_ethernet(int port, int reverse_mii, int mode,
 void stx7141_configure_audio_pins(int pcmout1, int pcmout2, int spdif,
 		int pcmin1, int pcmint2);
 void stx7141_configure_lirc(lirc_scd_t *scd);
+void stx7141_configure_nand(struct plat_stmnand_data *dat);
 
 void stx7200_early_device_init(void);
 void stx7200_configure_asc(const int *ascs, int num_ascs, int console);
@@ -550,7 +747,5 @@ void stx7200_configure_ethernet(int mac, int rmii_mode, int ext_clk,
 void stx7200_configure_lirc(lirc_scd_t *scd);
 void stx7200_configure_nand(struct platform_device *pdev);
 void stx7200_configure_pata(int bank, int pc_mode, int irq);
-
-void stm_sata_miphy_init(void);
 
 #endif /* __LINUX_ST_SOC_H */

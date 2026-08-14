@@ -89,9 +89,11 @@ static struct platform_device fsynth_0 = {
 		},
 	},
 	.dev.platform_data = &(struct snd_stm_fsynth_info) {
-		/* .ver = see snd_stm_stx7200_init() */
 		.channels_from = 0,
 		.channels_to = 3,
+		.no_fs_en = 1,
+		.value_pcm_clk_sel = 0,
+		.value_ref_clk_in = 0,
 	},
 };
 
@@ -107,9 +109,11 @@ static struct platform_device fsynth_1 = {
 		},
 	},
 	.dev.platform_data = &(struct snd_stm_fsynth_info) {
-		/* .ver = see snd_stm_stx7200_init() */
 		.channels_from = 2,
 		.channels_to = 3,
+		.no_fs_en = 1,
+		.value_pcm_clk_sel = 0,
+		.value_ref_clk_in = 0,
 	},
 };
 
@@ -750,11 +754,7 @@ static int __init snd_stm_stx7200_init(void)
 	snd_stm_assert(hdmi_spdif_player.resource[0].flags == IORESOURCE_MEM,
 			return -EINVAL);
 
-	switch (cpu_data->cut_major) {
-	case 1:
-		SET_VER(snd_stm_fsynth_info, fsynth_0, 3);
-		SET_VER(snd_stm_fsynth_info, fsynth_1, 3);
-
+	if (cpu_data->cut_major < 2) {
 		SET_VER(snd_stm_conv_int_dac_info, conv_int_dac_0, 3);
 		SET_VER(snd_stm_conv_int_dac_info, conv_int_dac_1, 3);
 
@@ -775,13 +775,7 @@ static int __init snd_stm_stx7200_init(void)
 		hdmi_spdif_player.resource[0].end = 0xfd106c3f;
 
 		SET_VER(snd_stm_pcm_reader_info, pcm_reader_0, 3);
-
-		break;
-
-	case 2 ... 3:
-		SET_VER(snd_stm_fsynth_info, fsynth_0, 5);
-		SET_VER(snd_stm_fsynth_info, fsynth_1, 5);
-
+	} else {
 		SET_VER(snd_stm_conv_int_dac_info, conv_int_dac_0, 4);
 		SET_VER(snd_stm_conv_int_dac_info, conv_int_dac_1, 4);
 
@@ -804,13 +798,6 @@ static int __init snd_stm_stx7200_init(void)
 		ver = (cpu_data->cut_major == 2 ? 5 : 6);
 		SET_VER(snd_stm_pcm_reader_info, pcm_reader_0, ver);
 		SET_VER(snd_stm_pcm_reader_info, pcm_reader_1, ver);
-
-		break;
-
-	default:
-		snd_stm_printe("Not supported STx7200 cut %d detected!\n",
-				cpu_data->cut_major);
-		return -EINVAL;
 	}
 
 	/* Ugly but quick hack to have HDMI SPDIF player & I2S to SPDIF

@@ -87,24 +87,21 @@ static int __init i2c_st40_probe(struct platform_device *pdev)
 	if (!algo)
 		return -1;
 
-	pio_info->clk = stpio_request_pin(pio_info->pio[0].pio_port,
+	pio_info->clk = stpio_request_set_pin(pio_info->pio[0].pio_port,
 			pio_info->pio[0].pio_pin,
-			"I2C Clock", STPIO_BIDIR);
+			"I2C Clock", STPIO_BIDIR, 1);
 
 	if (!pio_info->clk) {
 		printk(KERN_ERR NAME"Failed to clk pin allocation\n");
 		return -1;
 	}
-	pio_info->sdout = stpio_request_pin(pio_info->pio[1].pio_port,
+	pio_info->sdout = stpio_request_set_pin(pio_info->pio[1].pio_port,
 			pio_info->pio[1].pio_pin,
-			"I2C Data", STPIO_BIDIR);
+			"I2C Data", STPIO_BIDIR, 1);
 	if (!pio_info->sdout){
 		printk(KERN_ERR NAME"Failed to sda pin allocation\n");
 		return -1;
 	}
-
-	stpio_set_pin(pio_info->clk, 1);
-	stpio_set_pin(pio_info->sdout, 1);
 
 	printk(KERN_INFO NAME": allocated pin (%d,%d) for scl (0x%p)\n",
 			pio_info->pio[0].pio_port,

@@ -46,7 +46,7 @@ static __inline__ void sh_ide_##op(unsigned long port,	\
 				unsigned long nbytes)	\
 {							\
 	__##op(port, buffer, count);			\
-	__flush_wback_region(buffer, nbytes);		\
+	dma_cache_wback(buffer, nbytes);		\
 }
 
 wrap_in(insw)
@@ -62,7 +62,7 @@ static __inline__ void sh_ide_##op(unsigned long port,	\
 				unsigned long nbytes)	\
 {							\
 	__##op(port, buffer, count);			\
-	/* __flush_wback_region(buffer, nbytes); */		\
+	/* dma_cache_wback(buffer, nbytes); */		\
 }
 
 wrap_out(outsw)

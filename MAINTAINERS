@@ -2202,6 +2202,12 @@ L:	kernel-janitors@vger.kernel.org
 W:	http://www.kerneljanitors.org/
 S:	Maintained
 
+KERNEL MEMORY LEAK DETECTOR
+P:      Catalin Marinas
+M:      catalin.marinas@gmail.com
+W:      http://www.procode.org/kmemleak/
+S:      Maintained
+
 KERNEL NFSD
 P:	J. Bruce Fields
 M:	bfields@fieldses.org

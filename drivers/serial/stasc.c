@@ -20,15 +20,13 @@
 #include <linux/spinlock.h>
 #include <linux/platform_device.h>
 #include <linux/stm/soc.h>
-#include <linux/timer.h>
-
+#include <linux/stm/clk.h>
 
 #include <asm/system.h>
 #include <asm/io.h>
 #include <asm/irq.h>
 #include <asm/uaccess.h>
 #include <asm/bitops.h>
-#include <asm/clock.h>
 
 #ifdef CONFIG_KGDB
 #include <linux/kgdb.h>
@@ -37,8 +35,6 @@
 #ifdef CONFIG_SH_STANDARD_BIOS
 #include <asm/sh_bios.h>
 #endif
-
-#include <linux/delay.h>
 
 #include "stasc.h"
 
@@ -361,45 +357,15 @@ static struct console asc_console = {
 	.setup		= asc_console_setup,
 	.flags		= CON_PRINTBUFFER,
 	.index		= -1,
-	//.index		= 0,
 	.data		= &asc_uart_driver,
 };
-
-#if 0
-static struct console asc2_console = {
-	.name		= "ttyAS",
-	.device		= uart_console_device,
-	.write		= asc_console_write,
-	.setup		= asc_console_setup,
-	.flags		= CON_PRINTBUFFER,
-	.index		= 1,
-	.data		= &asc_uart_driver,
-};
-
-static struct uart_driver asc2_uart_driver = {
-	.owner		= THIS_MODULE,
-	.driver_name	= DRIVER_NAME,
-	.dev_name	= "ttyAS",
-	.major		= ASC_MAJOR,
-	.minor		= 41,
-	.nr		= ASC_MAX_PORTS,
-#ifdef CONFIG_SERIAL_ST_ASC_CONSOLE
-	.cons		= &asc2_console,
-#endif
-};
-
-#endif
-
 
 static void __init asc_init_ports(void)
 {
 	int i;
 
 	for (i = 0; i < stasc_configured_devices_count; i++)
-		{
 		asc_init_port(&asc_ports[i], stasc_configured_devices[i]);
-		//printk("######### i=%d\n", i);
-		}
 }
 
 /*
@@ -407,21 +373,11 @@ static void __init asc_init_ports(void)
  */
 static int __init asc_console_init(void)
 {
-	struct uart_port *asc2port = &asc_ports[1].port;
-	char Buffer[6]={0x31,0x32,0x33,0x34,0x35};
-	int ii;
-	
 	if (!stasc_configured_devices_count)
 		return 0;
 
 	asc_init_ports();
-	//printk("start asc_console_init\n");
 	register_console(&asc_console);
-
-	//register_console(&asc2_console);
-	//printk("start asc_console_init 22\n");
-	
-	//printk("#########asc_console_init\n");
 	if (stasc_console_device != -1)
 		add_preferred_console("ttyAS", stasc_console_device, NULL);
 
@@ -548,18 +504,14 @@ static struct platform_driver asc_serial_driver = {
 	.resume	= asc_serial_resume,
 };
 
-
 static int __init asc_init(void)
 {
-	unsigned char Buffer[8]={224, 3, };/*1234*/
-	int i,ii;
-	int ret, delaytimes;
-	short crc;
+	int ret;
 	static char banner[] __initdata =
 		KERN_INFO "STMicroelectronics ASC driver initialized\n";
-	
+
 	printk(banner);
-	
+
 	ret = uart_register_driver(&asc_uart_driver);
 	if (ret)
 		return ret;
@@ -570,7 +522,6 @@ static int __init asc_init(void)
 
 	return ret;
 }
-
 
 static void __exit asc_exit(void)
 {
@@ -729,15 +680,21 @@ asc_set_termios_cflag (struct asc_port *ascport, int cflag, int baud)
 static inline unsigned asc_hw_txroom(struct uart_port* port)
 {
 	unsigned long status;
+	struct asc_port *ascport = container_of(port, struct asc_port, port);
 
 	status = asc_in(port, STA);
-	if (status & ASC_STA_THE) {
-		return FIFO_SIZE/2;
-	} else if (! (status & ASC_STA_TF)) {
-		return 1;
+
+	if (ascport->platform_flags & STASC_FLAG_TXFIFO_BUG) {
+		if (status & ASC_STA_THE)
+			return (FIFO_SIZE / 2) - 1;
 	} else {
-		return 0;
+		if (status & ASC_STA_THE)
+			return FIFO_SIZE / 2;
+		else if (!(status & ASC_STA_TF))
+			return 1;
 	}
+
+	return 0;
 }
 
 /*
@@ -976,6 +933,14 @@ static __inline__ char lowhex(int  x)
 #endif
 
 #ifdef CONFIG_SERIAL_ST_ASC_CONSOLE
+static int asc_txfifo_is_full(struct asc_port *ascport, unsigned long status)
+{
+	if (ascport->platform_flags & STASC_FLAG_TXFIFO_BUG)
+		return !(status & ASC_STA_THE);
+
+	return status & ASC_STA_TF;
+}
+
 static void
 put_char (struct uart_port *port, char c)
 {
@@ -988,12 +953,12 @@ put_char (struct uart_port *port, char c)
 try_again:
 	do {
 		status = asc_in (port, STA);
-	} while (status & ASC_STA_TF);
+	} while (asc_txfifo_is_full(ascport, status));
 
 	spin_lock_irqsave(&port->lock, flags);
 
 	status = asc_in (port, STA);
-	if (status & ASC_STA_TF) {
+	if (asc_txfifo_is_full(ascport, status)) {
 		spin_unlock_irqrestore(&port->lock, flags);
 		goto try_again;
 	}
@@ -1002,7 +967,6 @@ try_again:
 
 	spin_unlock_irqrestore(&port->lock, flags);
 }
-
 
 /*
  * Send the packet in buffer.  The host gets one chance to read it.

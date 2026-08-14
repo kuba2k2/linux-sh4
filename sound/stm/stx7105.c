@@ -1,7 +1,7 @@
 /*
- *   STMicrolectronics STx7105 SoC description & audio glue driver
+ *   STMicrolectronics STx7105/STx7106 SoC description & audio glue driver
  *
- *   Copyright (c) 2005-2007 STMicroelectronics Limited
+ *   Copyright (c) 2005-2009 STMicroelectronics Limited
  *
  *   Author: Pawel Moll <pawel.moll@st.com>
  *
@@ -42,9 +42,10 @@ static int index = -1; /* First available index */
 static char *id = "STx7105"; /* Default card ID */
 
 module_param(index, int, 0444);
-MODULE_PARM_DESC(index, "Index value for STx7105 audio subsystem card.");
+MODULE_PARM_DESC(index, "Index value for STx7105/STx7106 audio subsystem "
+		"card.");
 module_param(id, charp, 0444);
-MODULE_PARM_DESC(id, "ID string for STx7105 audio subsystem card.");
+MODULE_PARM_DESC(id, "ID string for STx7105/STx7106 audio subsystem card.");
 
 
 
@@ -52,7 +53,7 @@ MODULE_PARM_DESC(id, "ID string for STx7105 audio subsystem card.");
  * Audio subsystem components & platform devices
  */
 
-/* STx7105 audio glue */
+/* STx7105/STx7106 audio glue */
 
 static struct platform_device stx7105_glue = {
 	.name          = "snd_stx7105_glue",
@@ -69,6 +70,13 @@ static struct platform_device stx7105_glue = {
 
 /* Frequency synthesizers */
 
+static struct snd_stm_fsynth_info fsynth_info = {
+	.channels_from = 0,
+	.channels_to = 2,
+	.value_pcm_clk_sel = 1,
+	/* .value_ref_clk_in set in snd_stm_stx7105_init() */
+};
+
 static struct platform_device fsynth = {
 	.name          = "snd_fsynth",
 	.id            = -1,
@@ -80,11 +88,7 @@ static struct platform_device fsynth = {
 			.end   = 0xfe21004f,
 		},
 	},
-	.dev.platform_data = &(struct snd_stm_fsynth_info) {
-		.ver = 5,
-		.channels_from = 0,
-		.channels_to = 2,
-	},
+	.dev.platform_data = &fsynth_info,
 };
 
 /* Internal DACs */
@@ -501,21 +505,26 @@ static struct platform_driver snd_stm_stx7105_glue_driver = {
 static int __init snd_stm_stx7105_init(void)
 {
 	int result;
+	const char *soc_type;
 	struct snd_card *card;
 
 	snd_stm_printd(0, "snd_stm_stx7105_init()\n");
 
-	if (cpu_data->type != CPU_STX7105) {
-		snd_stm_printe("Not supported (other than STx7105) SOC "
-				"detected!\n");
+	switch (cpu_data->type) {
+	case CPU_STX7105:
+		soc_type = "STx7105";
+		fsynth_info.value_ref_clk_in = 0;
+		break;
+	case CPU_STX7106:
+		soc_type = "STx7106";
+		fsynth_info.value_ref_clk_in = 1;
+		break;
+	default:
+		snd_stm_printe("Not supported (other than STx7105 or STx7106)"
+				" SOC detected!\n");
 		result = -EINVAL;
 		goto error_soc_type;
 	}
-
-	/* Cut 2.0 presumably will bring something new into the
-	 * matter, so above configuration must be checked!
-	 * - transfer_sizes (FIFO sizes has changed) */
-	WARN_ON(cpu_data->cut_major > 3);
 
 	/* Ugly but quick hack to have SPDIF player & I2S to SPDIF
 	 * converters enabled without loading STMFB...
@@ -539,10 +548,10 @@ static int __init snd_stm_stx7105_init(void)
 		result = -ENOMEM;
 		goto error_card_new;
 	}
-	strcpy(card->driver, "STx7105");
-	strcpy(card->shortname, "STx7105 audio subsystem");
-	snprintf(card->longname, 79, "STMicroelectronics STx7105 cut %d "
-			"SOC audio subsystem", cpu_data->cut_major);
+	strcpy(card->driver, soc_type);
+	snprintf(card->shortname, 31, "%s audio subsystem", soc_type);
+	snprintf(card->longname, 79, "STMicroelectronics %s cut %d "
+			"SOC audio subsystem", soc_type, cpu_data->cut_major);
 
 	result = snd_stm_add_platform_devices(snd_stm_stx7105_devices,
 			ARRAY_SIZE(snd_stm_stx7105_devices));

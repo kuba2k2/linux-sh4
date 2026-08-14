@@ -32,6 +32,7 @@
 #include "mb705-epld.h"
 
 static DEFINE_SPINLOCK(misc_lock);
+char mb705_rev = '?';
 
 static struct platform_device mb705_gpio_led = {
 	.name = "leds-gpio",
@@ -55,8 +56,8 @@ static struct platform_device epld_device = {
 	.num_resources	= 1,
 	.resource	= (struct resource[]) {
 		{
-			.start	= 0x07000000,
-			.end	= 0x070002ff,
+			.start	= 0x04800000,
+			.end	= 0x048002ff,
 			.flags	= IORESOURCE_MEM,
 		}
 	},
@@ -72,8 +73,8 @@ static struct platform_device mb705_display_device = {
 	.num_resources	= 1,
 	.resource	= (struct resource[]) {
 		{
-			.start	= 0x07000140,
-			.end	= 0x070001bf,
+			.start	= 0x04800140,
+			.end	= 0x048001bf,
 			.flags	= IORESOURCE_MEM,
 		}
 	},
@@ -280,7 +281,7 @@ static int __init mb705_init(void)
 	int i;
 
 	/* So far valid only for 7105 processor board! */
-	BUG_ON(cpu_data->type != CPU_STX7105);
+	BUG_ON(cpu_data->type != CPU_STX7105 && cpu_data->type != CPU_STX7106);
 
 	/* We are't actually doing this early here... */
 	epld_early_init(&epld_device);
@@ -304,6 +305,8 @@ static int __init mb705_init(void)
 		       (((test ^ (0xab12+i)) & mask) == mask) ?
 		        "passed" : "failed");
 	}
+
+	mb705_rev = ((epld_read(EPLD_EMI_IDENT) >> 4) & 0xf) - 1 + 'A';
 
 	/* Determine whether NOR and NAND devices are swapped. */
 	i = epld_read(EPLD_EMI_SWITCH);

@@ -2254,10 +2254,8 @@ static struct nand_flash_dev *nand_get_flash_type(struct mtd_info *mtd,
 	}
 
 	if (!type)
-		{
-		printk("nand_get_flash_type:***maf_id =0x%x****dev_id=0x%x\n",*maf_id ,dev_id);
 		return ERR_PTR(-ENODEV);
-		}
+
 	if (!mtd->name)
 		mtd->name = type->name;
 
@@ -2462,7 +2460,7 @@ int nand_scan_tail(struct mtd_info *mtd)
 		chip->ecc.read_page_raw = nand_read_page_raw;
 	if (!chip->ecc.write_page_raw)
 		chip->ecc.write_page_raw = nand_write_page_raw;
-		
+
 	switch (chip->ecc.mode) {
 	case NAND_ECC_HW:
 		/* Use standard hwecc read page function ? */

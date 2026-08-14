@@ -21,6 +21,7 @@
 #include <linux/mtd/physmap.h>
 #include <linux/mtd/partitions.h>
 #include <linux/phy.h>
+#include <linux/gpio.h>
 #include <linux/gpio_keys.h>
 #include <linux/input.h>
 #include <asm/irq-ilc.h>
@@ -28,6 +29,12 @@
 #include <asm/io.h>
 #include "../common/common.h"
 #include "../common/mb705-epld.h"
+
+
+
+#define MB680_GPIO_PCI_SERR stpio_to_gpio(6, 4)
+
+
 
 static int ascs[2] __initdata = { 2, 3 };
 
@@ -46,24 +53,25 @@ static struct plat_stm_pwm_data pwm_private_info = {
 
 static struct plat_ssc_data ssc_private_info = {
 	.capability  =
-		ssc0_has(SSC_I2C_CAPABILITY) |
+		ssc0_has(SSC_UNCONFIGURED) |
 		ssc1_has(SSC_I2C_CAPABILITY) |
 		ssc2_has(SSC_I2C_CAPABILITY) |
 		ssc3_has(SSC_I2C_CAPABILITY),
 	.routing =
-		SSC3_SCLK_PIO3_6 | SSC3_MTSR_PIO3_7 | SSC3_MRST_PIO3_7,
+		SSC2_SCLK_PIO3_4 | SSC2_MTSR_PIO3_5 |
+		SSC3_SCLK_PIO3_6 | SSC3_MTSR_PIO3_7,
 };
 
 static struct usb_init_data usb_init[2] __initdata = {
 	{
 		.oc_en = 1,
-		.oc_actlow = 0,
+		.oc_actlow = 1,
 		.oc_pinsel = USB0_OC_PIO4_4,
 		.pwr_en = 1,
 		.pwr_pinsel = USB0_PWR_PIO4_5,
 	}, {
 		.oc_en = 1,
-		.oc_actlow = 0,
+		.oc_actlow = 1,
 		.oc_pinsel = USB1_OC_PIO4_6,
 		.pwr_en = 1,
 		.pwr_pinsel = USB1_PWR_PIO4_7,
@@ -100,18 +108,26 @@ static struct stpio_pin *phy_reset, *switch_en;
  * When connected to the mb705, MII reset is controlled by an EPLD register
  * on the mb705.
  * When used standalone a PIO pin is used, and J47-C must be fitted.
+ *
+ * Timings:
+ *    PHY         | Reset low | Post reset stabilisation
+ *    ------------+-----------+-------------------------
+ *    DB83865     |   150uS   |         20mS
+ *    LAN8700     |   100uS   |         800nS
  */
 #ifdef CONFIG_SH_ST_MB705
 static void ll_phy_reset(void)
 {
-	mb705_reset(EPLD_EMI_RESET_SW0, 100);
+	mb705_reset(EPLD_EMI_RESET_SW0, 150);
+	mdelay(20);
 }
 #else
 static void ll_phy_reset(void)
 {
 	stpio_set_pin(phy_reset, 0);
-	udelay(100);
+	udelay(150);
 	stpio_set_pin(phy_reset, 1);
+	mdelay(20);
 }
 #endif
 
@@ -140,7 +156,7 @@ static struct platform_device mb680_phy_device = {
 	.resource	= (struct resource[]) {
 		{
 			.name	= "phyirq",
-			.start	= -1,/*FIXME, should be ILC_EXT_IRQ(6), */
+			.start	= -1, /*FIXME, should be ILC_EXT_IRQ(6), */
 			.end	= -1,
 			.flags	= IORESOURCE_IRQ,
 		},
@@ -156,7 +172,7 @@ static struct platform_device *mb680_devices[] __initdata = {
 };
 
 /* Configuration based on Futarque-RC signals train. */
-lirc_scd_t lirc_scd = {
+static lirc_scd_t mb680_lirc_scd = {
 	.code = 0x3FFFC028,
 	.codelen = 0x1e,
 	.alt_codelen = 0,
@@ -164,30 +180,73 @@ lirc_scd_t lirc_scd = {
 	.noiserecov = 0,
 };
 
-
+#ifdef CONFIG_SH_ST_MB705
+static void mb705_epld_pci_reset(void)
+{
+	mb705_reset(EPLD_EMI_RESET_SW1, 1000);
+	/* PCI spec says one second */
+	mdelay(10);
+}
+#endif
 
 /* PCI configuration */
 
-static struct pci_config_data  pci_config = {
-	.pci_irq = {PCI_PIN_DEFAULT, PCI_PIN_DEFAULT, PCI_PIN_DEFAULT, PCI_PIN_DEFAULT},
-	.serr_irq = PCI_PIN_UNUSED,
+static struct pci_config_data mb680_pci_config = {
+	.pci_irq = {
+		PCI_PIN_DEFAULT,
+		PCI_PIN_DEFAULT,
+		PCI_PIN_DEFAULT,
+		PCI_PIN_UNUSED
+	},
+	.serr_irq = PCI_PIN_UNUSED, /* Modified in device_init() below */
 	.idsel_lo = 30,
 	.idsel_hi = 30,
-	.req_gnt = {PCI_PIN_DEFAULT, PCI_PIN_UNUSED, PCI_PIN_UNUSED, PCI_PIN_UNUSED},
+	.req_gnt = {
+		PCI_PIN_DEFAULT,
+		PCI_PIN_UNUSED,
+		PCI_PIN_UNUSED,
+		PCI_PIN_UNUSED
+	},
 	.pci_clk = 33333333,
-	.pci_reset_pio = stpio_to_gpio(15, 7)
+	/* When connected to the mb705, PCI reset is controlled by an EPLD
+	 * register on the mb705. When used standalone a PIO pin is used,
+	 * and J47-D, J9-G must be fitted. */
+#ifdef CONFIG_SH_ST_MB705
+	.pci_reset = mb705_epld_pci_reset,
+#else
+	.pci_reset_gpio = stpio_to_gpio(15, 6),
+#endif
 };
 
 int pcibios_map_platform_irq(struct pci_dev *dev, u8 slot, u8 pin)
 {
        /* We can use the standard function on this board */
-       return  stx7105_pcibios_map_platform_irq(&pci_config, pin);
+       return  stx7105_pcibios_map_platform_irq(&mb680_pci_config, pin);
+}
+
+void __init mbxxx_configure_audio_pins(void)
+{
+	stx7105_configure_audio_pins(3, 0, 1, cpu_data->type == CPU_STX7105);
 }
 
 static int __init device_init(void)
 {
-	stx7105_configure_pci(&pci_config);
-	stx7105_configure_sata();
+	/* Setup the PCI_SERR# PIO
+	 * J20-A - open, J27-E - closed */
+	if (gpio_request(MB680_GPIO_PCI_SERR, "PCI_SERR#") == 0) {
+		gpio_direction_input(MB680_GPIO_PCI_SERR);
+		mb680_pci_config.serr_irq = gpio_to_irq(MB680_GPIO_PCI_SERR);
+		set_irq_type(mb680_pci_config.serr_irq, IRQ_TYPE_LEVEL_LOW);
+	} else {
+		printk(KERN_WARNING "mb680: Failed to claim PCI_SERR PIO!\n");
+	}
+	stx7105_configure_pci(&mb680_pci_config);
+
+	stx7105_configure_sata(0);
+
+	/* Valid only for mb680 rev. A & rev. B (they had two SATA lines) */
+	stx7105_configure_sata(1);
+
 	stx7105_configure_pwm(&pwm_private_info);
 	stx7105_configure_ssc(&ssc_private_info);
 
@@ -202,32 +261,26 @@ static int __init device_init(void)
 	 * norm	|  4[5]	J5B:2-3			 4[7]	J10B:2-3
 	 * alt	| 12[6]	J5B:1-2  J6G:open	14[7]	J10B:1-2  J11H:open
 	 */
-
 	stx7105_configure_usb(0, &usb_init[0]);
 	stx7105_configure_usb(1, &usb_init[1]);
 
 	phy_reset = stpio_request_set_pin(5, 5, "ResetMII", STPIO_OUT, 1);
 	switch_en = stpio_request_set_pin(11, 2, "MIIBusSwitch", STPIO_OUT, 1);
-	stx7105_configure_ethernet(0, 0, 0, 0, 1, 0);
+	stx7105_configure_ethernet(0, stx7105_ethernet_mii, 1, 0, 0, 0);
 
-	stx7105_configure_lirc(&lirc_scd);
+	stx7105_configure_lirc(&mb680_lirc_scd);
 
 	return platform_add_devices(mb680_devices, ARRAY_SIZE(mb680_devices));
 }
 arch_initcall(device_init);
 
 
-#ifndef CONFIG_GENERIC_IOMAP
 static void __iomem *mb680_ioport_map(unsigned long port, unsigned int size)
 {
-	/* However picking somewhere safe isn't as easy as you might think.
-	 * I used to use external ROM, but that can cause problems if you are
-	 * in the middle of updating Flash. So I'm now using the processor core
-	 * version register, which is guaranted to be available, and non-writable.
-	 */
-	return (void __iomem *)CCN_PVR;
+	/* Shouldn't be here! */
+	BUG();
+	return NULL;
 }
-#endif
 
 static void __init mb680_init_irq(void)
 {
@@ -239,5 +292,10 @@ static void __init mb680_init_irq(void)
 }
 
 struct sh_machine_vector mv_mb680 __initmv = {
-	STM_MACHINE_VEC(mb680)
+	.mv_name = "mb680",
+	.mv_setup = mb680_setup,
+	.mv_nr_irqs = NR_IRQS,
+	.mv_init_irq = mb680_init_irq,
+	.mv_ioport_map = mb680_ioport_map,
+	STM_PCI_IO_MACHINE_VEC
 };

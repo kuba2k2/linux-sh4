@@ -24,14 +24,7 @@
 #include <asm/irq.h>
 #include <asm/irq-ilc.h>
 
-#include "./soc-stx5197.h"
-
-#define _SYS_MON_J                      (0)
-#define _SYS_MON_J_MASK                 (1)
-#define _SYS_CFG_H                      (2)
-#define _SYS_CFG_H_MASK                 (3)
-
-
+#include "soc-stx5197.h"
 
 /*
  * System Service Finite State Machine
@@ -49,7 +42,6 @@
  * STANDBY INSTRUCTION TABLE
  * *************************
  */
-#ifdef CONFIG_PM_DEBUG
 static unsigned long stx5197_standby_table[] __cacheline_aligned = {
 CLK_POKE(CLK_LOCK_CFG, 0xf0),
 CLK_POKE(CLK_LOCK_CFG, 0x0f), /* UnLock the clocks */
@@ -77,15 +69,22 @@ _DELAY(),
 _DELAY(),
 _END()
 };
-#endif
 
 /* *********************
  * MEM INSTRUCTION TABLE
  * *********************
  */
+#define _CFG_CTRL_H		0x14
+#define _CFG_MONITOR_J		0x3c
+
+#define LMI_CONTROL		0x10
+#define LMI_BURST_REFRESH	2
+#define LMI_SCR_CST		100
+
 static unsigned long stx5197_mem_table[] __cacheline_aligned = {
-DATA_OR_LONG(_SYS_CFG_H, _SYS_CFG_H_MASK),
-DATA_WHILE_NEQ(_SYS_MON_J, _SYS_MON_J_MASK, _SYS_MON_J_MASK),
+CLKB_POKE(LMI_CONTROL, (0x4 | (LMI_BURST_REFRESH << 4) | (LMI_SCR_CST << 16))),
+SYS_OR_LONG(_CFG_CTRL_H, (1 << 26)),
+SYS_WHILE_NEQ(_CFG_MONITOR_J, (1 << 24), (1 << 24)),
 
 CLK_POKE(CLK_LOCK_CFG, 0xf0),
 CLK_POKE(CLK_LOCK_CFG, 0x0f), /* UnLock the clocks */
@@ -108,9 +107,15 @@ CLK_POKE(CLK_LOCK_CFG, 0x100), /* Lock the clocks */
 
 _DELAY(),
 _DELAY(),
-DATA_AND_NOT_LONG(_SYS_CFG_H, _SYS_CFG_H_MASK),
-DATA_WHILE_EQ(_SYS_MON_J, _SYS_MON_J_MASK, _SYS_MON_J_MASK),
+SYS_AND_LONG(_CFG_CTRL_H, ~(1 << 26)),
+SYS_WHILE_NEQ(_CFG_MONITOR_J, (1 << 24), 0),
 
+
+_DELAY(),
+_DELAY(),
+_DELAY(),
+_DELAY(),
+CLKB_POKE(LMI_CONTROL, 0),
 _DELAY(),
 _DELAY(),
 _DELAY(),
@@ -126,9 +131,12 @@ static int stx5197_suspend_prepare(suspend_state_t state)
 	return 0;
 }
 
-static unsigned long stx5197_iomem[2] __cacheline_aligned = {
+static unsigned long stx5197_iomem[] __cacheline_aligned = {
 		stx5197_wrt_table,
-		SYS_SERV_BASE_ADDR,};
+		SYS_SERV_BASE_ADDR,
+		0xFE000000,	/* LMI base register */
+		0xfd901000,	/* High Density group */
+};
 
 static int stx5197_evt_to_irq(unsigned long evt)
 {
@@ -139,11 +147,11 @@ static struct sh4_suspend_t st40data __cacheline_aligned = {
 	.iobase = stx5197_iomem,
 	.ops.prepare = stx5197_suspend_prepare,
 	.evt_to_irq = stx5197_evt_to_irq,
-#ifdef CONFIG_PM_DEBUG
+
 	.stby_tbl = (unsigned long)stx5197_standby_table,
 	.stby_size = DIV_ROUND_UP(ARRAY_SIZE(stx5197_standby_table) *
 			sizeof(long), L1_CACHE_BYTES),
-#endif
+
 	.mem_tbl = (unsigned long)stx5197_mem_table,
 	.mem_size = DIV_ROUND_UP(ARRAY_SIZE(stx5197_mem_table) * sizeof(long),
 			L1_CACHE_BYTES),
@@ -158,12 +166,7 @@ static int __init suspend_platform_setup(void)
 	struct sysconf_field* sc;
 
 	sc = sysconf_claim(CFG_MONITOR_J, 24, 24, "LMI pwd ack");
-	stx5197_wrt_table[_SYS_MON_J] = (unsigned long)sysconf_address(sc);
-	stx5197_wrt_table[_SYS_MON_J_MASK] = sysconf_mask(sc);
-
 	sc = sysconf_claim(CFG_CTRL_H, 26, 26, "LMI pwd req");
-	stx5197_wrt_table[_SYS_CFG_H] = (unsigned long)sysconf_address(sc);
-	stx5197_wrt_table[_SYS_CFG_H_MASK] = sysconf_mask(sc);
 
 	return sh4_suspend_register(&st40data);
 }

@@ -368,12 +368,40 @@ __ioremap_mode(unsigned long offset, unsigned long size, unsigned long flags)
  *    memory,
  */
 
+#ifndef CONFIG_STM_L2_CACHE
+
 #define dma_cache_wback_inv(_start,_size) \
     __flush_purge_region(_start,_size)
 #define dma_cache_inv(_start,_size) \
     __flush_invalidate_region(_start,_size)
 #define dma_cache_wback(_start,_size) \
     __flush_wback_region(_start,_size)
+
+#else
+
+#include <asm/cacheflush.h>
+#include <asm/stm-l2-cache.h>
+
+static inline void dma_cache_wback_inv(void *start, int size)
+{
+	__flush_purge_region(start, size);
+	stm_l2_flush_purge_region(start, size);
+}
+
+static inline void dma_cache_inv(void *start, int size)
+{
+	__flush_invalidate_region(start, size);
+	stm_l2_flush_invalidate_region(start, size);
+}
+
+static inline void dma_cache_wback(void *start, int size)
+{
+	__flush_wback_region(start, size);
+	stm_l2_flush_wback_region(start, size);
+}
+
+#endif
+
 
 /*
  * Convert a physical pointer to a virtual kernel pointer for /dev/mem

@@ -739,7 +739,7 @@ static void rpc_async_schedule(struct work_struct *work)
 
 struct rpc_buffer {
 	size_t	len;
-	char	data[];
+	char	*data;
 };
 
 /**

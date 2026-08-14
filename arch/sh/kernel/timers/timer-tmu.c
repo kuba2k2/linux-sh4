@@ -23,7 +23,11 @@
 #include <asm/rtc.h>
 #include <asm/io.h>
 #include <asm/irq.h>
+#ifdef CONFIG_CPU_SUBTYPE_ST40
+#include <linux/stm/clk.h>
+#else
 #include <asm/clock.h>
+#endif
 
 #define TMU_TOCR_INIT	0x00
 #define TMU_TCR_INIT	0x0020
@@ -165,12 +169,14 @@ static struct irqaction tmu0_irq = {
 	.mask		= CPU_MASK_NONE,
 };
 
-static void __init tmu_clk_init(struct clk *clk)
+static int __init tmu_clk_init(struct clk *clk)
 {
 	u8 divisor  = TMU_TCR_INIT & 0x7;
 	int tmu_num = clk->name[3]-'0';
 	ctrl_outw(TMU_TCR_INIT, TMU0_TCR+(tmu_num*0xC));
 	clk->rate = clk_get_rate(clk->parent) / (4 << (divisor << 1));
+
+	return 0;
 }
 
 static void tmu_clk_recalc(struct clk *clk)
@@ -276,24 +282,24 @@ static struct irqaction tmu2_irq = {
 	.mask		= CPU_MASK_NONE,
 };
 
-static void tmu2_enable(struct clk *clk)
+static int tmu2_enable(struct clk *clk)
 {
 	_tmu_start(TMU2);
 	_tmu_set_irq(TMU2,1);
 
-	return;
+	return 0;
 }
 
-static void tmu2_disable(struct clk *clk)
+static int tmu2_disable(struct clk *clk)
 {
 	_tmu_stop(TMU2);
 	_tmu_set_irq(TMU2,0);
 	_tmu_clear_status(TMU2);
 
-	return;
+	return 0;
 }
 
-static int tmu2_set_rate(struct clk *clk, unsigned long freq, int algo_id)
+static int tmu2_set_rate(struct clk *clk, unsigned long freq)
 {
 	unsigned long interval;
 

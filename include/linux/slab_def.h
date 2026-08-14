@@ -30,6 +30,7 @@ void *__kmalloc(size_t size, gfp_t flags);
 
 static inline void *kmalloc(size_t size, gfp_t flags)
 {
+#ifndef CONFIG_DEBUG_MEMLEAK
 	if (__builtin_constant_p(size)) {
 		int i = 0;
 
@@ -55,6 +56,7 @@ found:
 #endif
 		return kmem_cache_alloc(malloc_sizes[i].cs_cachep, flags);
 	}
+#endif
 	return __kmalloc(size, flags);
 }
 
@@ -64,6 +66,7 @@ extern void *kmem_cache_alloc_node(struct kmem_cache *, gfp_t flags, int node);
 
 static inline void *kmalloc_node(size_t size, gfp_t flags, int node)
 {
+#ifndef CONFIG_DEBUG_MEMLEAK
 	if (__builtin_constant_p(size)) {
 		int i = 0;
 
@@ -90,6 +93,7 @@ found:
 		return kmem_cache_alloc_node(malloc_sizes[i].cs_cachep,
 						flags, node);
 	}
+#endif
 	return __kmalloc_node(size, flags, node);
 }
 
