@@ -348,6 +348,9 @@ static irqreturn_t iic_state_machine(int this_irq, void *data)
 			iic_stm_setup_timing(adap);
 
 		trsc->start_state = IIC_FSM_START;
+                ssc_store32(adap, SSC_CTL, SSC_CTL_SR | SSC_CTL_EN | SSC_CTL_MS |
+                    SSC_CTL_PO | SSC_CTL_PH | SSC_CTL_HB | 0x8);
+                
 
 		/* Enable RX FIFO, enable clock stretch on TX empty */
 		ssc_store32(adap, SSC_CTL, SSC_CTL_EN | SSC_CTL_MS |
@@ -738,7 +741,7 @@ static int iic_wait_free_bus(struct iic_ssc *adap)
 		dbg_print("i2c-stm: wait_free_bus last transaction nostop.\n");
 		return 1;
 	}
-	iic_ssc_reset(adap);
+	//iic_ssc_reset(adap);
 
 	for (idx = 0; idx < 10; ++idx) {
 		reg = ssc_load32(adap, SSC_STA);
