@@ -865,6 +865,8 @@ asmlinkage void do_illegal_slot_inst(unsigned long r4, unsigned long r5,
 
 	local_irq_enable();
 	force_sig(SIGILL, tsk);
+        printk("instruction: 0x%02x 0x%02x\n", *((unsigned char*)regs->pc),
+               *(((unsigned char*)regs->pc) + 1));
 	die_if_no_fixup("illegal slot instruction", regs, inst);
 }
 
