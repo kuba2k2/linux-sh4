@@ -38,7 +38,7 @@ else
 fi
 
 if [ -z "$KBUILD_BUILD_TIMESTAMP" ]; then
-	TIMESTAMP=`date`
+	TIMESTAMP='<timestamp_removed>'
 else
 	TIMESTAMP=$KBUILD_BUILD_TIMESTAMP
 fi
@@ -63,14 +63,14 @@ UTS_TRUNCATE="cut -b -$UTS_LEN"
 
   echo \#define UTS_VERSION \"`echo $UTS_VERSION | $UTS_TRUNCATE`\"
 
-  echo \#define LINUX_COMPILE_TIME \"`date +%T`\"
-  echo \#define LINUX_COMPILE_BY \"`whoami`\"
-  echo \#define LINUX_COMPILE_HOST \"`hostname | $UTS_TRUNCATE`\"
+  echo \#define LINUX_COMPILE_TIME \"\<build_time_removed\>\"
+  echo \#define LINUX_COMPILE_BY \"\<build_user_removed\>\"
+  echo \#define LINUX_COMPILE_HOST \"\<build_host_removed\>\"
 
   if [ -x /bin/dnsdomainname ]; then
-    domain=`dnsdomainname 2> /dev/null`
+    domain='<build_domain_removed>'
   elif [ -x /bin/domainname ]; then
-    domain=`domainname 2> /dev/null`
+    domain='<build_domain_removed>'
   fi
 
   if [ -n "$domain" ]; then
