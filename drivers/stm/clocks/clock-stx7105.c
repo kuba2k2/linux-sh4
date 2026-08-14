@@ -526,8 +526,10 @@ static int clkgena_enable(clk_t *clk_p)
 		/* Unsupported. Init must be called first. */
 		return CLK_ERR_BAD_PARAMETER;
 
-        if (clk_p->id == CLKA_REF)
-		return 0; 
+        if (clk_p->id == CLKA_REF) {
+          clk_p->rate = clk_p->parent->rate;
+          return 0;
+        }
 
 	/* PLL power up */
 	if (clk_p->id >= CLKA_PLL0HS && clk_p->id <= CLKA_PLL1)

@@ -91,15 +91,12 @@ OR32(_SYS_CFG(11), (1 << 12)),
 /* wait clock gen lock */
 WHILE_NE32(_SYS_STA(3), 1, 1),
 
-POKE32(CGA + CKGA_OSC_DIV_CFG(17), 31),	/* ic_if_200 */
-
 END_MARKER,
 
 /*
  * On resume the system is too much slow
  * for this reason the main clocks are moved @ 30 MHz
  */
-POKE32(CGA + CKGA_OSC_DIV_CFG(17), 0),	/* ic_if_200 @ 30 MHz*/
 
 UPDATE32(_SYS_CFG(12), ~(1 << 10), 0),
 /* 1. Turn-on the LMI ClocksGenD */
@@ -111,11 +108,13 @@ WHILE_NE32(_SYS_STA(3), 1, 0),
 OR32(_SYS_CFG(4), (1 << 2)),
 /* Reset LMI Pad logic */
 OR32(_SYS_CFG(11), (1 << 27)),
+DELAY(100),
 /* 2. Disables the DDR self refresh mode */
 UPDATE32(_SYS_CFG(38), ~(1 << 20), 0),
 /* waits until the ack bit is zero */
 WHILE_NE32(_SYS_STA(4), 1, 0),
 
+DELAY(100),
 END_MARKER
 };
 
@@ -181,11 +180,9 @@ static int stx7105_suspend_core(suspend_state_t state, int suspending)
 			cga + CKGA_PLL0LS_DIV_CFG(i)));
 		iowrite32(clka_pll1_div[i], cga + CKGA_PLL1_DIV_CFG(i));
 	}
-	mdelay(10);
 	pr_devel("[STM][PM] ClockGen A: restored\n");
 
 	/* restore the APPD */
-	iowrite32(saved_gplmi_appd, LMI_APPD(0));
 
 	kfree(clka_pll0_div);
 	kfree(clka_pll1_div);
@@ -204,11 +201,6 @@ on_suspending:
 
 	if (!clka_pll0_div || !clka_pll1_div || !clka_switch_cfg)
 		goto error;
-
-	/* save the current APPD setting*/
-	saved_gplmi_appd = ioread32(LMI_APPD(0));
-	/* disable the APPD */
-	iowrite32(0x0, LMI_APPD(0));
 
 	/* save the original settings */
 	clka_switch_cfg[0] = ioread32(cga + CKGA_CLKOPSRC_SWITCH_CFG(0));
