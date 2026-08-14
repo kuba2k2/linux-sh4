@@ -24,9 +24,22 @@
 
 #include "common.h"
 #include "descs_com.h"
+#include "dwmac1000.h"
+
+/* Disable carrier sense during the transmission if fail on loss carrier errors.
+ * this shouldn't happen; any way, it can help us on Half Duplex. */
+static void enh_disable_crs(void __iomem *ioaddr, unsigned int duplex)
+{
+	if (!duplex){
+		u32 value = readl(ioaddr + GMAC_CONTROL);
+		value |= GMAC_CONTROL_DCRS;
+		writel(value, ioaddr + GMAC_CONTROL);
+	}
+}
 
 static int enh_desc_get_tx_status(void *data, struct stmmac_extra_stats *x,
-				  struct dma_desc *p, void __iomem *ioaddr)
+				  struct dma_desc *p, void __iomem *ioaddr,
+				  unsigned int duplex)
 {
 	int ret = 0;
 	struct net_device_stats *stats = (struct net_device_stats *)data;
@@ -48,11 +61,13 @@ static int enh_desc_get_tx_status(void *data, struct stmmac_extra_stats *x,
 			CHIP_DBG(KERN_ERR "\tloss_carrier error\n");
 			x->tx_losscarrier++;
 			stats->tx_carrier_errors++;
+			enh_disable_crs(ioaddr, duplex);
 		}
 		if (unlikely(p->des01.etx.no_carrier)) {
 			CHIP_DBG(KERN_ERR "\tno_carrier error\n");
 			x->tx_carrier++;
 			stats->tx_carrier_errors++;
+			enh_disable_crs(ioaddr, duplex);
 		}
 		if (unlikely(p->des01.etx.late_collision)) {
 			CHIP_DBG(KERN_ERR "\tlate_collision error\n");

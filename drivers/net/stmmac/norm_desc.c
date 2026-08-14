@@ -26,7 +26,8 @@
 #include "descs_com.h"
 
 static int ndesc_get_tx_status(void *data, struct stmmac_extra_stats *x,
-			       struct dma_desc *p, void __iomem *ioaddr)
+			       struct dma_desc *p, void __iomem *ioaddr,
+				   unsigned int duplex)
 {
 	int ret = 0;
 	struct net_device_stats *stats = (struct net_device_stats *)data;
