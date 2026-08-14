@@ -32,6 +32,7 @@ static int miphya40x_sata_start(int port, struct stm_miphy_device *miphy_dev)
 	u8 version, revision;
 	void (*reg_write)(int port, u8 addr, u8 data);
 	u8 (*reg_read)(int port, u8 addr);
+	u16 hang_counter;
 
 	if (port < 0 || port > 0)
 		return -EINVAL;
@@ -55,8 +56,16 @@ static int miphya40x_sata_start(int port, struct stm_miphy_device *miphy_dev)
 		/*For TXP and TXN swap */
 		reg_write(port, 0x02, 0x10);
 
-	while ((reg_read(port, 0x1) & 0x3) != 0x0)
+	for (hang_counter = 0; hang_counter < 30000; hang_counter++) {
+		if ((reg_read(port, 0x1) & 0x3) == 0x0)
+			break;
 		cpu_relax();
+	}
+	if (hang_counter == 30000) {
+		pr_err("MIPHY has frozen\n");
+		return -ENODEV;
+	}
+
 	/*Compensation Recalibration*/
 	reg_write(port, 0x3E, 0x0F);
 	reg_write(port, 0x3D, 0x61);
@@ -144,8 +153,16 @@ static int miphya40x_sata_start(int port, struct stm_miphy_device *miphy_dev)
 		cpu_relax();
         }
 
-	while ((reg_read(port, 0x1) & 0x03) != 0x03)
+	for (hang_counter = 0; hang_counter < 30000; hang_counter++) {
+		if ((reg_read(port, 0x1) & 0x3) == 0x03)
+			break;
 		cpu_relax();
+	}
+	if (hang_counter == 30000) {
+		pr_err("MIPHY has frozen\n");
+		return -ENODEV;
+	}
+
 	reg_write(port, 0x10, 0x00);
 	return 0;
 }
