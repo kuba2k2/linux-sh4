@@ -217,6 +217,10 @@ machdir-$(CONFIG_SH_ST_MB837)			+= mach-mb837 mach-st
 machdir-$(CONFIG_SH_ST_MB839)			+= mach-mb839
 machdir-$(CONFIG_SH_ST_MB903)			+= mach-mb903
 
+machdir-$(CONFIG_KREATV_VIP)			+= mach-vip
+machdir-$(CONFIG_KREATV_VIP19X3)		+= mach-vip19x3
+machdir-$(CONFIG_KREATV_VIP28X3)		+= mach-vip28x3
+
 ifneq ($(machdir-y),)
 core-y	+= $(addprefix arch/sh/boards/, \
 	     $(filter-out ., $(patsubst %,%/,$(machdir-y))))
