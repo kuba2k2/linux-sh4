@@ -579,6 +579,37 @@ int stpio_flagged_request_irq(struct stpio_pin *pin, int comp,
 }
 EXPORT_SYMBOL(stpio_flagged_request_irq);
 
+#ifdef CONFIG_CPU_SUBTYPE_STX7105
+int stpio_flagged_request_irq_comp(struct stpio_pin *pin, int comp,
+		       void (*handler)(struct stpio_pin *pin, void *dev),
+		       void *dev, unsigned long flags)
+{
+	int irq;
+	const char *owner;
+	int result;
+
+	/* stpio style interrupt handling doesn't allow sharing. */
+	BUG_ON(pin->func);
+
+	irq = stpio_pin_to_irq(pin);
+	pin->func = handler;
+	pin->dev = dev;
+
+	owner = stm_pad_get_gpio_owner(stm_gpio(pin->port_no, pin->pin_no));
+	set_irq_type(irq, comp);
+	result = request_irq(irq, stpio_irq_wrapper, 0, owner, pin);
+	BUG_ON(result);
+
+	if (flags & IRQ_DISABLED) {
+		/* This is a race condition waiting to happen... */
+		disable_irq(irq);
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL(stpio_flagged_request_irq_comp);
+#endif
+
 void stpio_free_irq(struct stpio_pin *pin)
 {
 	int irq = stpio_pin_to_irq(pin);
