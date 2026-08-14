@@ -154,6 +154,7 @@ void stxh205_configure_usb(int port);
 struct stxh205_mmc_config {
 	unsigned int emmc:1;
 	unsigned int no_mmc_boot_data_error:1;
+	unsigned int broken_wp:1;
 };
 void stxh205_configure_mmc(struct stxh205_mmc_config *config);
 

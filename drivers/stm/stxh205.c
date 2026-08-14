@@ -499,6 +499,8 @@ void __init stxh205_configure_mmc(struct stxh205_mmc_config *config)
 		plat_data->quirks |= SDHCI_QUIRK_NONREMOVABLE_CARD;
 	if (unlikely(config->no_mmc_boot_data_error))
 		stm_pad_set_pio_ignored(&stxh205_mmc_pad_config, "BDE");
+	if (unlikely(config->broken_wp))
+		plat_data->quirks1 |= SDHCI_QUIRK_BROKEN_WRITE_PROTECT;
 
 	platform_device_register(&stxh205_mmc_device);
 }
