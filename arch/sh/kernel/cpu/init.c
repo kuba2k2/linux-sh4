@@ -308,7 +308,9 @@ asmlinkage void __init sh_cpu_init(void)
 
 	/* Init the cache */
 	cache_init();
-
+#if defined CONFIG_32BIT && defined CONFIG_PMB
+	pmb_post_init();
+#endif
 	if (raw_smp_processor_id() == 0) {
 		shm_align_mask = max_t(unsigned long,
 				       current_cpu_data.dcache.way_size - 1,
