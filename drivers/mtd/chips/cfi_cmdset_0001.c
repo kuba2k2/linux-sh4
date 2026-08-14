@@ -37,11 +37,15 @@
 #include <linux/mtd/compatmac.h>
 #include <linux/mtd/cfi.h>
 
+#ifdef CONFIG_KREATV_VIP19X3
+#include <mach-vip19x3/mach/vip19xx.h>
+#endif
+
 /* #define CMDSET0001_DISABLE_ERASE_SUSPEND_ON_WRITE */
 /* #define CMDSET0001_DISABLE_WRITE_SUSPEND */
 
 // debugging, turns off buffer write mode if set to 1
-#define FORCE_WORD_WRITE 0
+#define FORCE_WORD_WRITE 1
 
 #define MANUFACTURER_INTEL	0x0089
 #define I82802AB	0x00ad
@@ -749,10 +753,20 @@ static int chip_ready (struct map_info *map, struct flchip *chip, unsigned long 
 	map_word status, status_OK = CMD(0x80), status_PWS = CMD(0x01);
 	struct cfi_pri_intelext *cfip = cfi->cmdset_priv;
 	unsigned long timeo = jiffies + HZ;
+#ifdef CONFIG_KREATV_VIP19X3
+	void __iomem *emi;
+#endif
 
 	/* Prevent setting state FL_SYNCING for chip in suspended state. */
 	if (mode == FL_SYNCING && chip->oldstate != FL_READY)
 		goto sleep;
+
+#ifdef CONFIG_KREATV_VIP19X3
+	/* Enable chip select on the EMI */
+	emi = ioremap_nocache(VIP19XX_EMI_CONFIG_BASE, VIP19XX_EMI_CONFIG_SIZE);
+	VIP19XX_EMI_ENABLE_CS(emi, VIP19XX_NOR_FLASH_EMI_BANK);
+	iounmap(emi);
+#endif
 
 	switch (chip->state) {
 
@@ -952,6 +966,9 @@ static int get_chip(struct map_info *map, struct flchip *chip, unsigned long adr
 static void put_chip(struct map_info *map, struct flchip *chip, unsigned long adr)
 {
 	struct cfi_private *cfi = map->fldrv_priv;
+#ifdef CONFIG_KREATV_VIP19X3
+ 	void __iomem *emi;
+#endif
 
 	if (chip->priv) {
 		struct flchip_shared *shared = chip->priv;
@@ -1020,6 +1037,16 @@ static void put_chip(struct map_info *map, struct flchip *chip, unsigned long ad
 	default:
 		printk(KERN_ERR "%s: put_chip() called with oldstate %d!!\n", map->name, chip->oldstate);
 	}
+#ifdef CONFIG_KREATV_VIP19X3
+	/* Disable chip select on the EMI. But if it is still in POINT state, we
+	 * will not do that until it leaves POINT state.
+	 */
+	if (chip->state != FL_POINT) {
+		emi = ioremap_nocache(VIP19XX_EMI_CONFIG_BASE, VIP19XX_EMI_CONFIG_SIZE);
+		VIP19XX_EMI_DISABLE_CS(emi, VIP19XX_NOR_FLASH_EMI_BANK);
+		iounmap(emi);
+	}
+#endif
 	wake_up(&chip->wq);
 }
 
