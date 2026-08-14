@@ -405,7 +405,9 @@ int register_dmac(struct dma_info *info)
 			chan->flags |= DMA_TEI_CAPABLE;
 
 		init_waitqueue_head(&chan->wait_queue);
+#ifdef CONFIG_SYSFS
 		dma_create_sysfs_files(chan, info);
+#endif
 	}
 
 	list_add(&info->list, &registered_dmac_list);
@@ -416,10 +418,12 @@ EXPORT_SYMBOL(register_dmac);
 
 void unregister_dmac(struct dma_info *info)
 {
+#ifdef CONFIG_SYSFS
 	unsigned int i;
 
 	for (i = 0; i < info->nr_channels; i++)
 		dma_remove_sysfs_files(info->channels + i, info);
+#endif
 
 	if (!(info->flags & DMAC_CHANNELS_CONFIGURED))
 		kfree(info->channels);
