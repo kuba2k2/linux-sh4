@@ -98,10 +98,12 @@ config ZLIB_DEFLATE
 	tristate
 
 config LZO_COMPRESS
-	tristate
+	tristate "LZO compress"
+	default n
 
 config LZO_DECOMPRESS
-	tristate
+	tristate "LZO decompress"
+	default n
 
 #
 # These all provide a common interface (hence the apparent duplication with
