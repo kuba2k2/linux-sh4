@@ -76,6 +76,7 @@ extern int root_mountflags;
 #define RAMDISK_LOAD_FLAG		0x4000
 
 static char __initdata command_line[COMMAND_LINE_SIZE] = { 0, };
+char extend_cmd_line[EXTEND_COMMAND_LINE_SIZE] __attribute__ ((section (".extend_cmd_line"))) = { 0, };
 
 static struct resource code_resource = {
 	.name = "Kernel code",
@@ -122,6 +123,140 @@ static int __init early_parse_mem(char *p)
 	return 0;
 }
 early_param("mem", early_parse_mem);
+
+static void append_extend_cmd_line(void)
+{
+	int ext_start=0;
+	int ext_end=0;
+	int ext_param_start=0;
+	int cmd_start=0;
+	int cmd_end=0;
+	int cmd_end2=0;
+	int cmd_param_start=0;
+	int found_param=0;
+	int i=0;
+
+	printk("extend_cmd_line = %s\n", extend_cmd_line);
+	if (extend_cmd_line[ext_start] == ' ') {
+		ext_end++;
+	}
+	ext_start = ext_end;
+	/* Loop through all extend parameters */
+	while (extend_cmd_line[ext_start] != '\0') {
+		ext_param_start = -1;
+		/* Find next extend parameter */
+		while ((extend_cmd_line[ext_end] != ' ') &&
+		       (extend_cmd_line[ext_end] != '\0')) {
+			if ((extend_cmd_line[ext_end] == '=') &&
+			    (ext_param_start == -1)) {
+				ext_param_start = ext_end;
+			}
+			ext_end++;
+		}
+		if (ext_param_start == -1) {
+			ext_param_start = ext_end;
+		}
+
+		cmd_end = 0;
+		cmd_start = 0;
+		/* Loop through all command parameters */
+		while (command_line[cmd_start] != '\0') {
+			cmd_param_start = -1;
+			/* Find next command parameter */
+			while ((command_line[cmd_end] != ' ') &&
+			       (command_line[cmd_end] != '\0')) {
+				if ((command_line[cmd_end] == '=') &&
+				    (cmd_param_start == -1)) {
+					cmd_param_start = cmd_end;
+				}
+				cmd_end++;
+			}
+			if (cmd_param_start == -1) {
+				cmd_param_start = cmd_end;
+			}
+			/* Check if parameter is found */
+			found_param =
+			  ((memcmp(command_line+cmd_start,
+			      extend_cmd_line+ext_start,
+			      ext_param_start-ext_start) == 0) &&
+			   (ext_param_start-ext_start ==
+			     cmd_param_start-cmd_start));
+
+			while ((extend_cmd_line[ext_end] != ' ') &&
+			       (extend_cmd_line[ext_end] != '\0')) {
+				ext_end++;
+			}
+			if (found_param) {
+				/* Remove the parameter */ 
+				printk("Replacing cmd line ");
+				for (i=cmd_start;i<cmd_end;i++) {
+					printk("%c", command_line[i]);
+				}
+
+				printk(" with ");
+				for (i=ext_start;i<ext_end;i++) {
+					printk("%c", extend_cmd_line[i]);
+				}
+				printk("\n");
+
+				cmd_end2 = cmd_end;
+				if (cmd_start != 0) {
+					cmd_start--;
+				}
+				cmd_end = cmd_start;
+				while (command_line[cmd_end2] != '\0') {
+					command_line[cmd_start] =
+					  command_line[cmd_end2];
+					cmd_start++;
+					cmd_end2++;
+				}
+				command_line[cmd_start] = '\0';
+			}
+			if (command_line[cmd_end] != '\0') {
+				cmd_end++;
+			}
+			cmd_start = cmd_end;
+		}
+
+		if (COMMAND_LINE_SIZE - strlen(command_line) < 
+		    ext_end-ext_start+1) {
+			printk("No space on command line. Cannot add ");
+			for (i=ext_start;i<ext_end;i++) {
+				printk("%c", extend_cmd_line[i]);
+			}
+			printk("\n");
+		}
+		else {
+			/* Add the extend parameter last */
+			strcat(command_line, " ");
+			cmd_end = strlen(command_line);
+			memcpy(command_line + cmd_end,
+			  extend_cmd_line+ext_start,ext_end-ext_start);
+			command_line[cmd_end + ext_end - ext_start] = '\0';
+		}
+		if ((extend_cmd_line[ext_end] != '\0')) {
+			ext_end++;
+		}
+		ext_start = ext_end;
+	}
+}
+
+#ifdef CONFIG_KREATV_VIP
+static int __init early_parse_systemmem(char *p)
+{
+	unsigned long size;
+
+	memory_start = (unsigned long)__va(__MEMORY_START);
+	size = memparse(p, &p);
+
+	memory_end = memory_start + size * 1024;
+	return 0;
+}
+early_param("systemmemsize", early_parse_systemmem);
+
+void vip_reserve_memory(void);
+
+#endif
 
 /*
  * Register fully available low RAM pages with the bootmem allocator.
@@ -284,6 +419,19 @@ void __init setup_bootmem_allocator(unsigned long free_pfn)
 #ifdef CONFIG_BLK_DEV_INITRD
 	ROOT_DEV = Root_RAM0;
 
+#ifdef CONFIG_KREATV_VIP
+ 	/*
+ 	 * Don't reserve any memory if the initrd is located
+ 	 * in the video memory. Just point it out.
+ 	 */
+ 	if (((INITRD_START+0x84000000 >= 0x90000000) &&
+ 	     (INITRD_START+0x84000000 < 0xA0000000)) ||
+ 	    (INITRD_START+0x84000000 >= 0xB0000000)) {
+		initrd_start = INITRD_START + 0x84000000;
+ 	        initrd_end = initrd_start + INITRD_SIZE;
+ 	}
+ 	else
+#endif
 	if (LOADER_TYPE && INITRD_START) {
 		unsigned long initrd_start_phys = INITRD_START + __MEMORY_START;
 
@@ -336,6 +484,10 @@ static void __init setup_memory(void)
 	 */
 	if (CONFIG_ZERO_PAGE_OFFSET != 0)
 		lmb_reserve(__MEMORY_START, CONFIG_ZERO_PAGE_OFFSET);
+
+#ifdef CONFIG_KREATV_VIP
+	vip_reserve_memory();
+#endif
 
 	lmb_analyze();
 	lmb_dump_all();
@@ -419,6 +571,7 @@ void __init setup_arch(char **cmdline_p)
 	strlcat(command_line, CONFIG_CMDLINE, sizeof(command_line));
 #endif
 #endif
+	append_extend_cmd_line();
 
 	/* Save unparsed command line copy for /proc/cmdline */
 	memcpy(boot_command_line, command_line, COMMAND_LINE_SIZE);
