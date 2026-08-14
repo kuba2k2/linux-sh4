@@ -388,6 +388,12 @@ config MTD_NAND_TMIO
 	  Support for NAND flash connected to a Toshiba Mobile IO
 	  Controller in some PDAs, including the Sharp SL6000x.
 
+config MTD_NAND_VIP19XX
+	tristate "Support for NAND flash device on KreaTV VIP19xx boards"
+	depends on KREATV_VIP && MTD_NAND
+	help
+	  Driver for the NAND flash on KreaTV VIP19xx boards.
+
 config MTD_NAND_NANDSIM
 	tristate "Support for NAND Flash Simulator"
 	depends on MTD_PARTITIONS
