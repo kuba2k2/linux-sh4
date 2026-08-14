@@ -567,4 +567,10 @@ config MTD_VMU
 	  To build this as a module select M here, the module will be called
 	  vmu-flash.
 
+config MTD_VIP19XX_NOR
+       tristate "Map driver for KreaTV VIP19xx board"
+       depends on KREATV_VIP && MTD_CFI_INTELEXT
+       help
+         Map driver for the NOR flash on KreaTV VIP19xx boards.
+
 endmenu
