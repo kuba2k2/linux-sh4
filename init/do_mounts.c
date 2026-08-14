@@ -288,9 +288,16 @@ out:
 }
  
 #ifdef CONFIG_ROOT_NFS
+extern int nfs_allowed;
 static int __init mount_nfs_root(void)
 {
-	void *data = nfs_root_data();
+	void *data = NULL;
+	
+	if (nfs_allowed != 2) {
+		printk("NFS root mount not allowed\n");
+		return 0;
+	}
+	data = nfs_root_data();
 
 	create_dev("/dev/root", ROOT_DEV);
 	if (data &&
