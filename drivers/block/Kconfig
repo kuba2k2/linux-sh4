@@ -335,6 +335,12 @@ config BLK_DEV_UB
 
 	  If unsure, say N.
 
+config BLK_KREATV_ROOTDISK
+       boolean "KreaTV rootdisk block device"
+       help
+	  KreaTV rootdisk block device is used to mount rootdisk
+	  in ram, specified by cmdline rootdisk=m:<size>@<offset>
+
 config BLK_DEV_RAM
 	tristate "RAM block device support"
 	---help---
