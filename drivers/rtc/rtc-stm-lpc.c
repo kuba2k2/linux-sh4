@@ -40,23 +40,13 @@
 #define LPC_WDT_FLAG_OFF	0x514
 
 
-/*
- * LPC has _only_ one source interrupt therefore the
- * periodic-one_shot interrupts are mutually exclusive
- */
-#define STM_LPC_MOVE_AVAILABLE	0x0
-#define STM_LPC_MODE_PERIODIC	0x1
-#define STM_LPC_MODE_ONESHOT	0x2
-
 struct stm_rtc {
 	struct rtc_device *rtc_dev;
 	void __iomem *ioaddr;
 	struct resource *res;
 	struct clk *clk;
-	unsigned char mode; /* periodic vs oneshot */
 	short irq;
 	int irq_enabled:1;
-	unsigned long periodic_tick; /* periodic frequency in tick */
 	spinlock_t lock;
 	struct rtc_wkalrm alarm;
 };
@@ -84,20 +74,8 @@ static irqreturn_t stm_rtc_irq(int this_irq, void *data)
 {
 	struct stm_rtc *rtc = (struct stm_rtc *)data;
 
-	switch (rtc->mode) {
-	case STM_LPC_MODE_PERIODIC:
-		/* reload the value... */
-		spin_lock(&rtc->lock);
-		stm_rtc_set_hw_alarm(rtc, 0, rtc->periodic_tick);
-		spin_unlock(&rtc->lock);
-
-	case STM_LPC_MODE_ONESHOT:
-		rtc_update_irq(rtc->rtc_dev, 1,
-			(rtc->mode == STM_LPC_MODE_PERIODIC ? RTC_PF : RTC_AF));
-		break;
-	default:
-		break;
-	}
+	rtc_update_irq(rtc->rtc_dev, 1, RTC_AF);
+	memset(&rtc->alarm, 0, sizeof(struct rtc_wkalrm));
 
 	return IRQ_HANDLED;
 }
@@ -146,29 +124,6 @@ static int stm_rtc_set_time(struct device *dev, struct rtc_time *tm)
 	return 0;
 }
 
-static int stm_rtc_irq_set_freq(struct device *dev, int freq)
-{
-	struct stm_rtc *rtc = dev_get_drvdata(dev);
-	int ret = 0;
-
-	spin_lock(&rtc->lock);
-	switch (freq) {
-	case 0:
-		ret = -EINVAL;
-		break;
-	case 1 ... 4096:
-		rtc->periodic_tick = clk_get_rate(rtc->clk) / freq;
-		if (!rtc->periodic_tick)
-			ret = -EINVAL;
-		break;
-	default:
-		ret = -ENOTSUPP;
-	}
-	spin_unlock(&rtc->lock);
-
-	return ret;
-}
-
 static int stm_rtc_read_alarm(struct device *dev, struct rtc_wkalrm *wkalrm)
 {
 	struct stm_rtc *rtc = dev_get_drvdata(dev);
@@ -178,55 +133,20 @@ static int stm_rtc_read_alarm(struct device *dev, struct rtc_wkalrm *wkalrm)
 	return 0;
 }
 
-static int stm_rtc_ioctl(struct device *dev,
-			unsigned int cmd, unsigned long arg)
+static int stm_rtc_alarm_irq_enable(struct device *dev, unsigned int enabled)
 {
 	struct stm_rtc *rtc = dev_get_drvdata(dev);
-	unsigned int ret = 0;
 
-	spin_lock(&rtc->lock);
-	switch (cmd) {
-	case RTC_AIE_OFF:
-	case RTC_PIE_OFF:
-		if ((rtc->mode == STM_LPC_MODE_PERIODIC &&
-		     cmd == RTC_AIE_OFF) ||
-		    (rtc->mode == STM_LPC_MODE_ONESHOT &&
-		     cmd == RTC_PIE_OFF)) {
-			ret = -EBUSY;
-			break;
-		}
-		if (rtc->irq_enabled)
-			disable_irq(rtc->irq);
-		rtc->irq_enabled = 0;
-		rtc->mode = STM_LPC_MOVE_AVAILABLE;
-		if (cmd == RTC_AIE_OFF)
-			device_set_wakeup_enable(dev, 0);
-		break;
-	case RTC_AIE_ON:
-	case RTC_PIE_ON:
-		if (rtc->mode != STM_LPC_MOVE_AVAILABLE) {
-			ret = -EBUSY;
-			break;
-		}
-		rtc->mode = (cmd == RTC_PIE_ON ? STM_LPC_MODE_PERIODIC :
-						 STM_LPC_MODE_ONESHOT);
-
-		device_set_wakeup_enable(dev, cmd == RTC_PIE_ON ? 0 : 1);
-
-		if (cmd == RTC_PIE_ON)
-			stm_rtc_set_hw_alarm(rtc, 0, rtc->periodic_tick);
-
-		if (!rtc->irq_enabled)
-			enable_irq(rtc->irq);
+	if (enabled && !rtc->irq_enabled) {
+		enable_irq(rtc->irq);
 		rtc->irq_enabled = 1;
-
-		break;
-	default:
-		ret = -ENOIOCTLCMD;
+	} else if (!enabled && rtc->irq_enabled) {
+		disable_irq(rtc->irq);
+		rtc->irq_enabled = 0;
 	}
-	spin_unlock(&rtc->lock);
 
-	return ret;
+	device_set_wakeup_enable(dev, enabled);
+	return 0;
 }
 
 static int stm_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *t)
@@ -254,20 +174,18 @@ static int stm_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *t)
 	stm_rtc_set_hw_alarm(rtc, lpa >> 32, lpa);
 	spin_unlock(&rtc->lock);
 
-	if (t->enabled)
-		ret = stm_rtc_ioctl(dev, RTC_AIE_ON, 0);
+	stm_rtc_alarm_irq_enable(dev, t->enabled);
 
 	return ret;
 }
 
 
 static struct rtc_class_ops stm_rtc_ops = {
-	.ioctl = stm_rtc_ioctl,
 	.read_time = stm_rtc_read_time,
 	.set_time = stm_rtc_set_time,
 	.read_alarm = stm_rtc_read_alarm,
 	.set_alarm = stm_rtc_set_alarm,
-	.irq_set_freq = stm_rtc_irq_set_freq,
+	.alarm_irq_enable = stm_rtc_alarm_irq_enable,
 };
 
 #ifdef CONFIG_PM
@@ -367,7 +285,7 @@ static int __devinit stm_rtc_probe(struct platform_device *pdev)
 	clk_enable(rtc->clk);
 
 	if (plat_data->force_clk_rate)
-		clk_set_rate(rtc->clk, plat_data->force_clk_rate);
+		ret = clk_set_rate(rtc->clk, plat_data->force_clk_rate);
 
 	pr_debug("%s: is using clk: %s @ %lu\n",
 		DRV_NAME, rtc->clk->name, clk_get_rate(rtc->clk));
