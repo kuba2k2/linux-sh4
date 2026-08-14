@@ -82,6 +82,9 @@
 #include <linux/stm/platform.h>
 #include <linux/stm/ssc.h>
 
+#include <linux/proc_fs.h>
+#include <linux/uaccess.h>
+
 #undef dbg_print
 
 #ifdef CONFIG_I2C_DEBUG_BUS
@@ -98,6 +101,8 @@
 #else
 #define dbg_print2(fmt, args...)
 #endif
+
+#define  I2C_HW_GLITCH_DATA_WIDTH_FILE_NAME "i2c_glitch_data_width"
 
 /* --- Defines for I2C --- */
 /* These values WILL produce physical clocks which are slower */
@@ -151,6 +156,8 @@
 #else
 #define HW_GLITCH_DATA_WIDTH			5	/* in microseconds */
 #endif
+#define HW_GLITCH_DATA_WIDTH_DEFAULT            5
+
 #endif
 
 /* To manage normal vs fast mode */
@@ -216,6 +223,7 @@ struct iic_ssc {
 	unsigned long config;
 	wait_queue_head_t wait_queue;
 	struct stm_pad_state *pad_state;
+    unsigned int glitch_data_width;
 };
 
 #define jump_on_fsm_start(x)	{ (x)->state = IIC_FSM_START;	\
@@ -1032,6 +1040,25 @@ static void iic_stm_timing_trace(struct iic_ssc *adap)
 }
 #endif
 
+static int iic_stm_stop(struct iic_ssc* i2c_bus)
+{
+	ssc_store32(i2c_bus, SSC_IEN, 0);
+	ssc_store32(i2c_bus, SSC_CTL, 0);
+	clk_disable(i2c_bus->clk);
+
+	return 0;
+}
+static int iic_stm_start(struct iic_ssc* i2c_bus)
+{
+	clk_enable(i2c_bus->clk);
+	/* enable RX, TX FIFOs - clear SR bit */
+	ssc_store32(i2c_bus, SSC_CTL, SSC_CTL_EN |
+		    SSC_CTL_PO | SSC_CTL_PH | SSC_CTL_HB | 0x8);
+	ssc_store32(i2c_bus, SSC_I2C, SSC_I2C_I2CM);
+	iic_stm_setup_timing(i2c_bus);
+	return 0;
+}
+
 static void iic_stm_setup_timing(struct iic_ssc *adap)
 {
 	unsigned long iic_baudrate;
@@ -1124,7 +1151,9 @@ static void iic_stm_setup_timing(struct iic_ssc *adap)
 	iic_prescaler = clock / 10000000;
 	/* glicth widths (clk/data) are expressed in uS */
 	iic_glitch_width = HW_GLITCH_CLK_WIDTH * clock / 100000000;
-	iic_glitch_width_dataout = HW_GLITCH_DATA_WIDTH * clock / 100000000;
+	iic_glitch_width_dataout = adap->glitch_data_width* clock / 100000000;
+	printk(KERN_DEBUG "iic_stm_setup_timing Get i2c data width %d. \n",
+		adap->glitch_data_width);
 	iic_prescaler_dataout = clock / 10000000;
 
 	ssc_store32(adap, SSC_PRSCALER, iic_prescaler);
@@ -1194,6 +1223,52 @@ static ssize_t iic_bus_store_fastmode(struct device *dev,
 static DEVICE_ATTR(fastmode, S_IRUGO | S_IWUSR, iic_bus_show_fastmode,
 		   iic_bus_store_fastmode);
 
+static ssize_t iic_bus_show_glitchwidth(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct i2c_adapter *adapter =
+		container_of(dev, struct i2c_adapter, dev);
+	struct iic_ssc *iic_stm =
+		container_of(adapter, struct iic_ssc, adapter);
+	return sprintf(buf, "%u\n", iic_stm->glitch_data_width);
+}
+
+static ssize_t iic_bus_store_glitchwidth(struct device *dev,
+					struct device_attribute *attr,
+					const char *buf, size_t count)
+{
+    struct i2c_adapter *adapter =
+		container_of(dev, struct i2c_adapter, dev);
+	struct iic_ssc *iic_adap =
+		container_of(adapter, struct iic_ssc, adapter);
+
+	unsigned int glitch_width;
+
+	glitch_width = buf[0] - 48;
+	if ((glitch_width > 0) && (glitch_width <= 9)) {
+		iic_adap->glitch_data_width = glitch_width;
+		printk(KERN_DEBUG "Setting i2c glitch width to value %u.\n",
+			glitch_width);
+	}
+
+	else {
+		iic_adap->glitch_data_width = HW_GLITCH_DATA_WIDTH;
+		printk(KERN_DEBUG "Setting i2c glitch width to default value %lu\n",
+			HW_GLITCH_DATA_WIDTH);
+	}
+
+	iic_stm_stop(iic_adap);
+	printk(KERN_DEBUG "Stopped i2c bus (%s).\n", adapter->name);
+	iic_stm_start(iic_adap);
+	printk(KERN_DEBUG "Started i2c bus (%s) with new glitch data width.\n",
+		adapter->name);
+
+	return count;
+}
+
+static DEVICE_ATTR(glitchwidth, S_IRUGO | S_IWUGO, iic_bus_show_glitchwidth,
+			iic_bus_store_glitchwidth);
+
 static int __init iic_stm_probe(struct platform_device *pdev)
 {
 	struct stm_plat_ssc_data *plat_data = pdev->dev.platform_data;
@@ -1260,6 +1335,7 @@ static int __init iic_stm_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Comms clock not found!\n");
 		return -ENODEV;
 	}
+    i2c_stm->glitch_data_width = HW_GLITCH_DATA_WIDTH;
 
 	clk_enable(i2c_stm->clk);
 
@@ -1275,6 +1351,14 @@ static int __init iic_stm_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Cannot create fastmode sysfs entry\n");
 		return err;
 	}
+
+#ifdef CONFIG_KREATV_VIP19X3
+	err = device_create_file(&(i2c_stm->adapter.dev), &dev_attr_glitchwidth);
+	if (err) {
+		dev_err(&pdev->dev, "Cannot create glitchwidth sysfs entry\n");
+		return err;
+	}
+#endif
 
 	/* by default the device is on */
 	pm_runtime_set_active(&pdev->dev);
