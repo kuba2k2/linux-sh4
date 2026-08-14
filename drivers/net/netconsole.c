@@ -112,6 +112,14 @@ static int __init option_setup(char *opt)
 __setup("netconsole=", option_setup);
 #endif	/* MODULE */
 
+static int netconsole_allowed=0;
+static int __init option_netconsole_allowed(char *opt)
+{
+	netconsole_allowed = (strcmp(opt, "yes") == 0);
+	return 1;
+}
+__setup("netconsole_allowed=", option_netconsole_allowed);
+
 /* Linked list of all configured targets */
 static LIST_HEAD(target_list);
 
@@ -807,6 +815,9 @@ static int __init init_netconsole(void)
 	char *target_config;
 	char *input = config;
 
+	if (!netconsole_allowed)
+		return 0;
+
 	if (strnlen(input, MAX_PARAM_LENGTH)) {
 		while ((target_config = strsep(&input, ";"))) {
 			nt = alloc_param_target(target_config);
@@ -858,6 +869,9 @@ fail:
 static void __exit cleanup_netconsole(void)
 {
 	struct netconsole_target *nt, *tmp;
+
+	if (!netconsole_allowed)
+		return;
 
 	unregister_console(&netconsole);
 	dynamic_netconsole_exit();
