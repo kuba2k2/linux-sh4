@@ -107,6 +107,17 @@ void hom_printk(char *buf, ...)
 }
 #endif
 
+static unsigned long hom_address = 0;
+static int __init early_setup_hom_address(char *str)
+{
+        if (sscanf(str,"0x%lx",
+                   &hom_address) != 1) {
+                printk(KERN_WARNING "Invalid format of hom parameter, "
+		       "should be <address>\n");
+        }
+	return 0;
+}
+early_param("hom", early_setup_hom_address);
 
 static struct stm_mem_hibernation *platform_hom;
 static struct stm_hom_board *board_hom;
@@ -205,6 +216,9 @@ static int stm_hom_enter(void)
 {
 	unsigned long *_ztext = (unsigned long *)
 		(CONFIG_HOM_TAG_VIRTUAL_ADDRESS);
+	if (hom_address != 0) {
+		_ztext = (unsigned long *) phys_to_virt(hom_address);
+	}
 	long flag;
 	unsigned long lpj =
 		(cpu_data[raw_smp_processor_id()].loops_per_jiffy * HZ) / 1000;
