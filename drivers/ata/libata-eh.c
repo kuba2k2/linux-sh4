@@ -2228,6 +2228,91 @@ const char *ata_get_cmd_descript(u8 command)
 	return NULL;
 }
 
+static ssize_t show_error_cnt(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct ata_port *ap = container_of(dev, struct ata_port, sysfs_dev);
+
+	return snprintf(buf, PAGE_SIZE, "%ld\n", ap->error_cnt);
+}
+static DEVICE_ATTR(error_cnt, S_IRUGO, show_error_cnt, NULL);
+
+static ssize_t show_error_link_down(struct device *dev,
+			            struct device_attribute *attr, char *buf)
+{
+	struct ata_port *ap = container_of(dev, struct ata_port, sysfs_dev);
+
+	return snprintf(buf, PAGE_SIZE, "%d\n", ap->error_link_down);
+}
+static DEVICE_ATTR(error_link_down, S_IRUGO, show_error_link_down, NULL);
+
+static void ata_eh_sysfs_release(struct device *dev)
+{
+	put_device(dev->parent);
+}
+
+/**
+ *	ata_eh_create_sysfs - create sysfs attributes
+ *	@ap: ATA port to adda attributes on
+ *
+ *	Create sysfs attributes.
+ *
+ *	LOCKING:
+ *	None.
+ */
+int ata_eh_create_sysfs(struct ata_port *ap)
+{
+	int rc = 0;
+	struct device *dev = &ap->sysfs_dev;
+
+	device_initialize(dev);
+	dev->type = &ata_port_type;
+
+	dev->parent = get_device(ap->dev);
+	dev->release = ata_eh_sysfs_release;
+	dev_set_name(dev, "ata%d", ap->print_id);
+	rc = device_add(dev);
+	if (rc) {
+		goto port_err;
+	}
+
+	rc = sysfs_create_file(&ap->sysfs_dev.kobj, &dev_attr_error_cnt.attr);
+	if (rc) {
+		goto sysfs_err;
+	}
+	rc = sysfs_create_file(&ap->sysfs_dev.kobj, &dev_attr_error_link_down.attr);
+	if (rc) {
+		goto sysfs_err;
+	}
+
+	return 0;
+
+sysfs_err:
+	device_del(dev);
+
+port_err:
+	put_device(dev);
+	return rc;
+}
+
+/**
+ *	ata_eh_remove_sysfs - remove sysfs attributes
+ *	@ap: ATA port to remove attributes from
+ *
+ *	Remove sysfs attributes.
+ *
+ *	LOCKING:
+ *	None.
+ */
+void ata_eh_remove_sysfs(struct ata_port *ap)
+{
+	struct device *dev = &ap->sysfs_dev;
+	sysfs_remove_file(&dev->kobj, &dev_attr_error_cnt.attr);
+	sysfs_remove_file(&dev->kobj, &dev_attr_error_link_down.attr);
+	device_del(dev);
+	put_device(dev);
+}
+
 /**
  *	ata_eh_link_report - report error handling to user
  *	@link: ATA link EH is going on
@@ -2268,6 +2353,16 @@ static void ata_eh_link_report(struct ata_link *link)
 
 	if (!nr_failed && !ehc->i.err_mask)
 		return;
+
+	if (ata_phys_link_offline(link)) {
+		ap->error_link_down = 1;
+	}
+	else {
+		ap->error_link_down = 0;
+	}
+	sysfs_notify(&ap->sysfs_dev.kobj, NULL, "error_link_down");
+	ap->error_cnt++;
+	sysfs_notify(&ap->sysfs_dev.kobj, NULL, "error_cnt");
 
 	frozen = "";
 	if (ap->pflags & ATA_PFLAG_FROZEN)

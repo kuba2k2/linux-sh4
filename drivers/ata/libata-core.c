@@ -86,6 +86,10 @@ const struct ata_port_operations sata_port_ops = {
 	.hardreset		= sata_std_hardreset,
 };
 
+struct device_type ata_port_type = {
+	.name = "ata_port"
+};
+
 static unsigned int ata_dev_init_params(struct ata_device *dev,
 					u16 heads, u16 sectors);
 static unsigned int ata_dev_set_xfermode(struct ata_device *dev);
@@ -6216,6 +6220,16 @@ int ata_host_register(struct ata_host *host, struct scsi_host_template *sht)
 	for (i = 0; i < host->n_ports; i++)
 		host->ports[i]->print_id = ata_print_id++;
 
+	/* give ports names and add SCSI hosts */
+	for (i = 0; i < host->n_ports; i++) {
+		host->ports[i]->error_cnt = 0;
+		host->ports[i]->error_link_down = 0;
+		rc = ata_eh_create_sysfs(host->ports[i]);
+		if (rc) {
+			goto err_eh_add;
+		}
+	}
+
 	rc = ata_scsi_add_hosts(host, sht);
 	if (rc)
 		return rc;
@@ -6259,6 +6273,12 @@ int ata_host_register(struct ata_host *host, struct scsi_host_template *sht)
 	}
 
 	return 0;
+
+err_eh_add:
+	while (--i >= 0) {
+		ata_eh_remove_sysfs(host->ports[i]);
+	}
+	return rc;
 }
 
 /**
@@ -6349,6 +6369,7 @@ static void ata_port_detach(struct ata_port *ap)
 	cancel_rearming_delayed_work(&ap->hotplug_task);
 
  skip_eh:
+	ata_eh_remove_sysfs(ap);
 	/* remove the associated SCSI host */
 	scsi_remove_host(ap->scsi_host);
 }

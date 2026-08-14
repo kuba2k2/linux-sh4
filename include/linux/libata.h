@@ -749,6 +749,7 @@ struct ata_port {
 	struct ata_port_stats	stats;
 	struct ata_host		*host;
 	struct device 		*dev;
+	struct device		sysfs_dev;
 
 	void			*port_task_data;
 	struct delayed_work	port_task;
@@ -762,6 +763,9 @@ struct ata_port {
 	wait_queue_head_t	eh_wait_q;
 	int			eh_tries;
 	struct completion	park_req_pending;
+
+	unsigned long		error_cnt;
+	int			error_link_down;
 
 	pm_message_t		pm_mesg;
 	int			*pm_result;
@@ -1134,6 +1138,8 @@ extern void ata_eh_qc_complete(struct ata_queued_cmd *qc);
 extern void ata_eh_qc_retry(struct ata_queued_cmd *qc);
 extern void ata_eh_analyze_ncq_error(struct ata_link *link);
 
+extern int ata_eh_create_sysfs(struct ata_port *ap);
+extern void ata_eh_remove_sysfs(struct ata_port *ap);
 extern void ata_do_eh(struct ata_port *ap, ata_prereset_fn_t prereset,
 		      ata_reset_fn_t softreset, ata_reset_fn_t hardreset,
 		      ata_postreset_fn_t postreset);
