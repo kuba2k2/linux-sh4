@@ -527,6 +527,10 @@ void __init setup_arch(char **cmdline_p)
 
 	ROOT_DEV = old_decode_dev(ORIG_ROOT_DEV);
 
+#ifdef CONFIG_EARLY_SERIAL_CONSOLE
+	setup_early_printk("earlyprintk=sercon");
+#endif
+
 	printk(KERN_NOTICE "Boot params:\n"
 			   "... MOUNT_ROOT_RDONLY - %08lx\n"
 			   "... RAMDISK_FLAGS     - %08lx\n"

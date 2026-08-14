@@ -187,6 +187,120 @@ static void scif_sercon_init(char *s)
 #endif /* !defined(CONFIG_SH_STANDARD_BIOS) */
 #endif /* CONFIG_EARLY_SCIF_CONSOLE */
 
+#ifdef CONFIG_EARLY_SERIAL_CONSOLE
+
+typedef struct {
+  volatile uint32_t baudrate_generator;
+  volatile uint32_t transmit_buffer;
+  volatile uint32_t receive_buffer;
+  volatile uint32_t control;
+  volatile uint32_t interrupt_enable;
+  volatile uint32_t interrupt_status;
+  volatile uint32_t guard_time;
+  volatile uint32_t timeout;
+  volatile uint32_t transmit_fifo_reset;
+  volatile uint32_t receive_fifo_reset;
+  volatile uint32_t transmission_retries;
+} uart_regs_t;
+
+#if defined(CONFIG_CPU_SUBTYPE_STXH205)
+#define UART_BASE (0xfd730000 | 0x1000)
+#elif defined(CONFIG_CPU_SUBTYPE_STX7105)
+#define UART_BASE (0xfd030000 | 0x1000)
+#else
+#error Bad CPU
+#endif
+
+enum {
+  UART_CONTROL_8BITS         = (1 << 0),
+  UART_CONTROL_1STOP         = (1 << 3),
+  UART_CONTROL_RUN           = (1 << 7),
+  UART_CONTROL_RX_ENABLE     = (1 << 8),
+  UART_CONTROL_FIFO_ENABLE   = (1 << 10),
+  UART_CONTROL_FAST_BAUDMODE = (1 << 12),
+
+  UART_STATUS_TX_FULL        = (1 << 9),
+};
+
+#define UART_BAUDRATE_115200 0x04B8
+
+static uart_regs_t* uart = NULL;
+
+static void early_serial_setup(void)
+{
+	if (uart != NULL) {
+		return;
+	}
+
+	uart = (uart_regs_t*)UART_BASE;
+
+#if defined(CONFIG_CPU_SUBTYPE_STXH205)
+	// SYSCONF110: output enable pio11[0]
+	writel(0x1000200, 0xfda50028);
+	// SYSCONF107: alternate function 2 on pio11[0] and pio11[1]
+	writel(0x33, 0xfda5001c);
+#endif
+
+	uart->control = (UART_CONTROL_8BITS
+			 | UART_CONTROL_1STOP
+			 | UART_CONTROL_RX_ENABLE
+			 | UART_CONTROL_FIFO_ENABLE
+			 | UART_CONTROL_FAST_BAUDMODE);
+	uart->baudrate_generator = UART_BAUDRATE_115200;
+
+	uart->transmit_fifo_reset = 1;
+	uart->receive_fifo_reset = 1;
+
+	uart->control |= UART_CONTROL_RUN;
+}
+
+static int early_serial_setup_console(struct console *con, char *options)
+{
+	early_serial_setup();
+	con->cflag = CREAD | HUPCL | CLOCAL | B115200 | CS8;
+	return 0;
+}
+
+static int early_serial_putc(unsigned char ch)
+{
+	while (uart->interrupt_status & UART_STATUS_TX_FULL);
+	uart->transmit_buffer = ch;
+	return 0;
+}
+
+static void early_serial_write(struct console *con, const char *s, unsigned n)
+{
+	early_serial_setup();
+
+	while (*s && n-- > 0) {
+		if (*s == '\n')
+			early_serial_putc('\r');
+		early_serial_putc(*s);
+		s++;
+	}
+}
+
+asmlinkage void early_printk(const char *fmt, ...)
+{
+	char buf[512];
+	int n;
+	va_list ap;
+
+	va_start(ap, fmt);
+	n = vscnprintf(buf, sizeof(buf), fmt, ap);
+	early_serial_write(NULL, buf, n);
+	va_end(ap);
+}
+
+static struct console serial_console = {
+	.name		= "sercon",
+	.write		= early_serial_write,
+	.setup		= early_serial_setup_console,
+	.flags		= CON_PRINTBUFFER,
+	.index		= -1,
+};
+#endif
+
 /*
  * Setup a default console, if more than one is compiled in, rely on the
  * earlyprintk= parsing to give priority.
@@ -196,12 +310,14 @@ static struct console *early_console =
 	&bios_console
 #elif defined(CONFIG_EARLY_SCIF_CONSOLE)
 	&scif_console
+#elif defined(CONFIG_EARLY_SERIAL_CONSOLE)
+	&serial_console
 #else
 	NULL
 #endif
 	;
 
-static int __init setup_early_printk(char *buf)
+int __init setup_early_printk(char *buf)
 {
 	int keep_early = 0;
 
