@@ -103,7 +103,7 @@
 /* These values WILL produce physical clocks which are slower */
 /* Especially if hardware glitch suppression is enabled       */
 /* They should probably be made board dependent?              */
-#define I2C_RATE_NORMAL			100000
+#define I2C_RATE_NORMAL			80000
 #define I2C_RATE_FASTMODE		400000
 
 #define NANOSEC_PER_SEC			1000000000
