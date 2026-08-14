@@ -435,16 +435,20 @@ static int lpm_send_msg(struct lpm_message *msg,
 static int lpm_get_response(struct lpm_message *response)
 {
 	int count;
-	int msg_read1;
+	int msg_read1[2];
 	/*Normally we expcet SBC reply in mailbox interrupt*/
 	/*But when called in no irq mode, we have to poll to get response :( */
 	/* Assuming poll time of 1 Second is good enough to see SBC reply */
 	for (count = 0; count < 100; count++) {
-		msg_read1 = lpm_read32(lpm_drv, MBX_READ_STATUS1);
+		msg_read1[0] = lpm_read32(lpm_drv, MBX_READ_STATUS1);
+		msg_read1[1] = lpm_read32(lpm_drv, MBX_READ_STATUS2);
 		/* If we received a reply then break the loop */
-		if (msg_read1 & 0xFF) {
+		if (msg_read1[0] & 0xFF) {
 			if (is_bigendian())
-				msg_read1 = lpm_reverse_integer(msg_read1);
+			{
+				msg_read1[0] = lpm_reverse_integer(msg_read1[0]);
+				msg_read1[1] = lpm_reverse_integer(msg_read1[1]);
+			}
 		break;
 		}
 		mdelay(10);
@@ -452,11 +456,11 @@ static int lpm_get_response(struct lpm_message *response)
 
 /* In case reply is not received in 1 second then firmware is not reponding*/
 	if (count == 100) {
-		printk(KERN_ERR "count %d value %x \n", count, msg_read1);
+		printk(KERN_ERR "count %d value %x \n", count, msg_read1[0]);
 		return -EREMOTEIO;
 	}
 	/* Copy data received from mailbox*/
-	memcpy(&lpm_drv->fw_reply_msg, (void *)&msg_read1, 4);
+	memcpy(&lpm_drv->fw_reply_msg, (void *)msg_read1, 8);
 	lpm_write32(lpm_drv, MBX_READ_CLR_STATUS1, 0xFFFFFFFF);
 
 	/*return 1 to indicate that response is ok */
