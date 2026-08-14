@@ -20,6 +20,8 @@
 
   Author: Giuseppe Cavallaro <peppe.cavallaro@st.com>
 *******************************************************************************/
+#ifndef __DRIVER_NET_STMMAC_DESCS_H__
+#define __DRIVER_NET_STMMAC_DESCS_H__
 struct dma_desc {
 	/* Receive descriptor */
 	union {
@@ -166,3 +168,5 @@ enum tdes_csum_insertion {
 					 * is not calculated */
 	cic_full = 3,		/* IP header and pseudoheader */
 };
+
+#endif // __DRIVER_NET_STMMAC_DESCS_H__
