@@ -25,6 +25,8 @@
 #include <linux/fs.h>
 #include <linux/ftrace.h>
 #include <linux/preempt.h>
+#include <linux/notifier.h>
+#include <linux/delay.h>
 #include <asm/uaccess.h>
 #include <asm/mmu_context.h>
 #include <asm/pgalloc.h>
@@ -40,24 +42,74 @@ unsigned long __stack_chk_guard __read_mostly;
 EXPORT_SYMBOL(__stack_chk_guard);
 #endif
 
+static ATOMIC_NOTIFIER_HEAD(restart_notifier_list);
 int ubc_usercnt = 0;
 
 static void watchdog_trigger_immediate(void)
 {
+#if defined(CONFIG_CPU_SUBTYPE_STXH205) || defined(CONFIG_CPU_SUBTYPE_STX7105) || defined(CONFIG_CPU_SUBTYPE_STX7108)
+	__u8 csr;
+	csr = sh_wdt_read_csr();
+	csr &= ~WTCSR_CKS_4096;
+	csr &= ~WTCSR_TME;
+#define WTCSR2 0xFFC0001C
+	csr |= WTCSR_WT | WTCSR_CKS_1024;
+	sh_wdt_write_csr(csr);
+	ctrl_outw(0xAA01,WTCSR2);
+	sh_wdt_write_cnt(0xFF);
+	csr = sh_wdt_read_csr();
+	csr |= WTCSR_TME;
+	csr &= ~WTCSR_RSTS;
+	sh_wdt_write_csr(csr);
+#else
 	sh_wdt_write_cnt(0xFF);
 	sh_wdt_write_csr(0xC2);
+#endif
 }
+
+int register_machine_restart_notifier(struct notifier_block * nb)
+{
+	return atomic_notifier_chain_register(&restart_notifier_list, nb);
+}
+
+int unregister_machine_restart_notifier(struct notifier_block * nb)
+{
+	return atomic_notifier_chain_unregister(&restart_notifier_list, nb);
+}
+EXPORT_SYMBOL(register_machine_restart_notifier);
+EXPORT_SYMBOL(unregister_machine_restart_notifier);
 
 void machine_restart(char * __unused)
 {
+	atomic_notifier_call_chain(&restart_notifier_list, 0, NULL);
 	local_irq_disable();
 
-	/* Use watchdog timer to trigger reset */
+#if defined(CONFIG_CPU_SUBTYPE_STXH205)
+	printk("Manual soft reset!\n");
+	mdelay(50);
+	/* Set reset sources to cold boot, SYSTEM_CONFIG458 */
+	*(unsigned int*)0xfd5410e8 = 0x1c0;
+	/* Clear CPU reset mask, SYSTEM_CONFIG498 */
+	*(unsigned int*)0xfd541188 = 0;
+	/* Do soft reset, SYSTEM_CONFIG475 */
+	*(unsigned int*)0xfd54112c = 0;
+#else
+	printk("Watchdog reset!\n");
 	watchdog_trigger_immediate();
+#endif
 
 	while (1)
 		cpu_sleep();
 }
+
+EXPORT_SYMBOL(machine_restart);
+
+void machine_restart_notify(void)
+{
+	atomic_notifier_call_chain(&restart_notifier_list, 0, NULL);
+}
+
+EXPORT_SYMBOL(machine_restart_notify);
 
 void machine_halt(void)
 {
