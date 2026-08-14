@@ -144,11 +144,12 @@ static struct stm_pad_config *stx7105_ethernet_pad_configs[] = {
 				STM_PAD_PIO_OUT(7, 6, 2),	/* TXD.0 */
 				STM_PAD_PIO_OUT(7, 7, 2),	/* TXD.1 */
 				STM_PAD_PIO_OUT(8, 2, 2),	/* TXEN */
-				STM_PAD_PIO_OUT(8, 3, 2),	/* MDIO */
+				/* MDIO function should be 2? */
+				STM_PAD_PIO_OUT(8, 3, 1),	/* MDIO */
 				STM_PAD_PIO_OUT(8, 4, 2),	/* MDC */
 				STM_PAD_PIO_IN(8, 6, -1),	/* RXD.0 */
 				STM_PAD_PIO_IN(8, 7, -1),	/* RXD.1 */
-				STM_PAD_PIO_OUT_NAMED(9, 5, 1, "PHYCLK"),
+				STM_PAD_PIO_OUT_NAMED(9, 5, 2, "PHYCLK"),
 				STM_PAD_PIO_IN_NAMED(9, 6, -1, "MDINT"),
 			},
 			.sysconfs_num = 5,
