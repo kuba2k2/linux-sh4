@@ -111,6 +111,7 @@ struct stx7105_ssc_config {
 	} routing;
 	void (*spi_chipselect)(struct spi_device *spi, int is_on);
 	unsigned int i2c_fastmode:1;
+	unsigned int use_bitbanging:1;
 };
 /* SSC configure functions return I2C/SPI bus number */
 int stx7105_configure_ssc_i2c(int ssc, struct stx7105_ssc_config *config);
