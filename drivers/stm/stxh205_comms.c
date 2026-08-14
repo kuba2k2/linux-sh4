@@ -15,6 +15,7 @@
 #include <linux/i2c.h>
 #include <linux/stm/pad.h>
 #include <linux/stm/stxh205.h>
+#include <linux/i2c-gpio.h>
 #include <asm/irq-ilc.h>
 
 
@@ -472,6 +473,7 @@ int __init stxh205_configure_ssc_i2c(int ssc, struct stxh205_ssc_config *config)
 	struct stxh205_ssc_config default_config = {};
 	struct stm_plat_ssc_data *plat_data;
 	struct stm_pad_config *pad_config;
+	struct i2c_gpio_platform_data *gpio_data;
 
 	BUG_ON(ssc < 0 || ssc >= ARRAY_SIZE(stxh205_ssc_devices));
 
@@ -481,10 +483,7 @@ int __init stxh205_configure_ssc_i2c(int ssc, struct stxh205_ssc_config *config)
 	if (!config)
 		config = &default_config;
 
-	stxh205_ssc_devices[ssc].name = "i2c-stm";
 	stxh205_ssc_devices[ssc].id = i2c_busnum;
-
-	plat_data = stxh205_ssc_devices[ssc].dev.platform_data;
 
 	if (ssc < 4) {
 		pad_config = stxh205_configure_ssc_pads(ssc, 2,
@@ -497,8 +496,31 @@ int __init stxh205_configure_ssc_i2c(int ssc, struct stxh205_ssc_config *config)
 		pad_config = &stxh205_ssc_i2c_pad_configs[ssc];
 	}
 
-	plat_data->pad_config = pad_config;
-	plat_data->i2c_fastmode = config->i2c_fastmode;
+	if (config->use_bitbanging) {
+		stxh205_ssc_devices[ssc].name = "i2c-gpio";
+
+		gpio_data = kzalloc(sizeof(struct i2c_gpio_platform_data),
+				    GFP_KERNEL);
+		stxh205_ssc_devices[ssc].dev.platform_data = gpio_data;
+
+		if (strcmp(pad_config->gpios[0].name, "SCL") == 0) {
+			gpio_data->scl_pin = pad_config->gpios[0].gpio;
+			gpio_data->sda_pin = pad_config->gpios[1].gpio;
+		}
+		else {
+			gpio_data->scl_pin = pad_config->gpios[1].gpio;
+			gpio_data->sda_pin = pad_config->gpios[0].gpio;
+		}
+		gpio_data->scl_is_open_drain = true;
+		gpio_data->sda_is_open_drain = true;
+	}
+	else {
+		stxh205_ssc_devices[ssc].name = "i2c-stm";
+
+		plat_data = stxh205_ssc_devices[ssc].dev.platform_data;
+		plat_data->pad_config = pad_config;
+		plat_data->i2c_fastmode = config->i2c_fastmode;
+	}
 
 	/* I2C bus number reservation (to prevent any hot-plug device
 	 * from using it) */
