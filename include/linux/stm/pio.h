@@ -52,6 +52,11 @@ unsigned int stpio_get_pin(struct stpio_pin* pin);
 int stpio_flagged_request_irq(struct stpio_pin *pin, int comp,
                        void (*handler)(struct stpio_pin *pin, void *dev),
                        void *dev, unsigned long irqflags);
+#ifdef CONFIG_CPU_SUBTYPE_STX7105
+int stpio_flagged_request_irq_comp(struct stpio_pin *pin, int comp,
+                       void (*handler)(struct stpio_pin *pin, void *dev),
+                       void *dev, unsigned long irqflags);
+#endif
 static inline int __deprecated stpio_request_irq(struct stpio_pin *pin,
 		       int comp,
                        void (*handler)(struct stpio_pin *pin, void *dev),
