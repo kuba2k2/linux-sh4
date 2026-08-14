@@ -630,6 +630,8 @@ config HVCS
 	  which will also be compiled when this driver is built as a
 	  module.
 
+source "drivers/char/lirc/Kconfig"
+
 source "drivers/char/ipmi/Kconfig"
 
 source "drivers/char/watchdog/Kconfig"
@@ -928,6 +930,10 @@ config MWAVE
 	  To compile this driver as a module, choose M here: the
 	  module will be called mwave.
 
+
+config SPI25PXX
+	bool "SMiT SPI 25PXX Support"
+
 config SCx200_GPIO
 	tristate "NatSemi SCx200 GPIO Support"
 	depends on SCx200
@@ -1063,6 +1069,12 @@ config DEVPORT
 	default y
 
 source "drivers/s390/char/Kconfig"
+
+#KPROBE-SH
+config KPROBE_EXAMPLE
+        tristate "kprobe example"
+	depends on KPROBES
+#KPROBE-SH
 
 endmenu
 
