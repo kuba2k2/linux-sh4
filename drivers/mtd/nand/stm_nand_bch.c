@@ -51,6 +51,7 @@ static int bch_ecc_sizes[] = {
 /*
  * Inband Bad Block Table (IBBT)
  */
+#define NAND_IBBT_RSVDBLOCKS	4
 #define NAND_IBBT_NBLOCKS	4
 #define NAND_IBBT_SIGLEN	4
 #define NAND_IBBT_PRIMARY	0
@@ -90,6 +91,7 @@ struct nandi_bbt_info {
 	uint32_t	bbt_size;		/* Size of bad-block table */
 	uint32_t	bbt_vers[2];		/* Version (Primary/Mirror) */
 	uint32_t	bbt_block[2];		/* Block No. (Primary/Mirror) */
+	int32_t		mem_based_only;		/* BBT is in RAM only */
 	uint8_t		*bbt;			/* Table data */
 };
 
@@ -934,6 +936,7 @@ static int flex_write_raw(struct nandi_controller *nandi,
  */
 #define BBT_MARK_BAD_FACTORY	0x0
 #define BBT_MARK_BAD_WEAR	0x1
+#define BBT_MARK_BAD_BBT_RSVD	0x2
 #define BBT_MARK_GOOD		0x3
 static void bbt_set_block_mark(uint8_t *bbt, uint32_t block, uint8_t mark)
 {
@@ -1046,8 +1049,11 @@ static int nandi_scan_build_bbt(struct nandi_controller *nandi,
 	uint32_t page_size = nandi->info.mtd.writesize;
 	uint8_t *bbt = bbt_info->bbt;
 	uint32_t block;
+	uint32_t reserved4bbt;
+	uint32_t low_water = nandi->blocks_per_device -
+			     (nandi->blocks_per_device >> 2);
 
-	dev_dbg(nandi->dev, "scan device for bad-block markers "
+	dev_info(nandi->dev, "scan device for bad-block markers "
 		"[scheme = 0x%02x]\n", bbm_scheme);
 
 	memset(bbt, 0xff, page_size);
@@ -1055,12 +1061,20 @@ static int nandi_scan_build_bbt(struct nandi_controller *nandi,
 	bbt_info->bbt_vers[1] = 0;
 	bbt_info->bbt_block[0] = nandi->blocks_per_device - 1;
 	bbt_info->bbt_block[1] = nandi->blocks_per_device - 2;
+	bbt_info->mem_based_only = 0;
 
 	for (block = 0; block < nandi->blocks_per_device; block++)
 		if (nandi_scan_bad_block_markers_block(nandi, block,
 						       bbm_scheme))
 			bbt_set_block_mark(bbt, block, BBT_MARK_BAD_FACTORY);
-
+	for (block = nandi->blocks_per_device - 1, reserved4bbt = 0;
+	     (block > low_water) && (reserved4bbt < NAND_IBBT_RSVDBLOCKS);
+	      block--) {
+		if (!bbt_is_block_bad(bbt, block)) {
+			bbt_set_block_mark(bbt, block, BBT_MARK_BAD_BBT_RSVD);
+			reserved4bbt++;
+		}
+	}
 	return 0;
 }
 
@@ -1117,21 +1131,22 @@ static int bch_update_bbt(struct nandi_controller *nandi,
 {
 	loff_t offs;
 	uint32_t block;
-	uint32_t block_lower;
 	uint32_t block_other;
+	uint32_t low_water = nandi->blocks_per_device -
+			     (nandi->blocks_per_device >> 2);
 
 	block_other = bbt_info->bbt_block[(bak+1)%2];
-	block_lower = nandi->blocks_per_device - NAND_IBBT_NBLOCKS;
 
-	for (block = bbt_info->bbt_block[bak]; block >= block_lower;  block--) {
+	for (block = bbt_info->bbt_block[bak]; block > low_water; block--) {
 		offs = (loff_t)block << nandi->block_shift;
+
+		/* Skip if not BBT reserved */
+		if (bbt_get_block_mark(bbt_info->bbt, block) !=
+		      BBT_MARK_BAD_BBT_RSVD)
+			continue;
 
 		/* Skip if block used by other table */
 		if (block == block_other)
-			continue;
-
-		/* Skip if block is marked bad */
-		if (bbt_is_block_bad(bbt_info->bbt, block))
 			continue;
 
 		/* Erase block, mark bad and skip on failure */
@@ -1158,20 +1173,14 @@ static int bch_update_bbt(struct nandi_controller *nandi,
 		/* Success */
 		bbt_info->bbt_block[bak] = block;
 		bbt_info->bbt_vers[bak] = vers;
-		break;
+		dev_info(nandi->dev, "wrote BBT [%s:%u] at 0x%012llx [%u]\n",
+			 bbt_strs[bak], vers, offs, block);
+		return 0;
 	}
 
-	/* No space in BBT area */
-	if (block < block_lower) {
-		dev_err(nandi->dev, "no space left in BBT area\n");
-		dev_err(nandi->dev, "failed to update %s BBT\n", bbt_strs[bak]);
-		return -ENOSPC;
-	}
-
-	dev_info(nandi->dev, "wrote BBT [%s:%u] at 0x%012llx [%u]\n",
-		 bbt_strs[bak], vers, offs, block);
-
-	return 0;
+	dev_err(nandi->dev, "no space left in BBT area\n");
+	dev_err(nandi->dev, "failed to update %s BBT\n", bbt_strs[bak]);
+	return -ENOSPC;
 }
 
 #define NAND_IBBT_UPDATE_PRIMARY	0x1
@@ -1193,6 +1202,10 @@ static int bch_update_bbts(struct nandi_controller *nandi,
 {
 	int err;
 
+	if (bbt_info->mem_based_only) {
+	  dev_info(nandi->dev, "RAM-based BBT, not updating BBT(s) in flash\n");
+	  return 0;
+	}
 	dev_info(nandi->dev, "updating %s BBT(s)\n", bbt_update_strs[update]);
 
 	do {
@@ -1201,8 +1214,10 @@ static int bch_update_bbts(struct nandi_controller *nandi,
 			err = bch_update_bbt(nandi, bbt_info, NAND_IBBT_PRIMARY,
 					     vers);
 			/* Bail out on error (e.g. no space left in BBT area) */
-			if (err)
-				return err;
+			if (err) {
+				bbt_info->mem_based_only = 1;
+				return 0;
+			}
 
 			/* If update resulted in a new BBT version
 			 * (e.g. Erase/Write fail on BBT block) update version
@@ -1219,8 +1234,10 @@ static int bch_update_bbts(struct nandi_controller *nandi,
 			err = bch_update_bbt(nandi, bbt_info, NAND_IBBT_MIRROR,
 					     vers);
 			/* Bail out on error (e.g. no space left in BBT area) */
-			if (err)
-				return err;
+			if (err) {
+				bbt_info->mem_based_only = 1;
+				return 0;
+			}
 
 			/* If update resulted in a new BBT version
 			 * (e.g. Erase/Write fail on BBT block) update version
@@ -1307,10 +1324,12 @@ static int bch_load_bbt(struct nandi_controller *nandi,
 {
 	unsigned int update = 0;
 	uint32_t block;
-	loff_t offs;
+	loff_t offs = 0;
 	uint8_t vers;
 	char author[64];
 	int bak;
+	uint32_t low_water = nandi->blocks_per_device -
+			     (nandi->blocks_per_device >> 2);
 
 	dev_dbg(nandi->dev, "looking for Flash-resident BBTs\n");
 
@@ -1319,14 +1338,40 @@ static int bch_load_bbt(struct nandi_controller *nandi,
 	bbt_info->bbt_vers[0] = 0;
 	bbt_info->bbt_vers[1] = 0;
 
-	/* Look for IBBT signatures */
-	for (block = nandi->blocks_per_device - NAND_IBBT_NBLOCKS;
-	     block < nandi->blocks_per_device;
-	     block++) {
+	/* Look for the oldest IBBT */
+	for (block = nandi->blocks_per_device; block > low_water; block--) {
+		if (bch_find_ibbt_sig(nandi, block, &bak, &vers, author)) {
+			dev_info(nandi->dev, "found BBT [%s:%u] at block "
+				"[%u] (%s)\n", bbt_strs[bak], vers, block,
+				author);
+			offs = block << nandi->block_shift;
+			break;
+		}
+	}
+	if (!offs) {
+	  /* No BBTs present */
+	  return 1;
+	}
+	/* BBT can only grow. That means that even the oldest BBT */
+	/* contains valid Factory BAD and BBT reserved markers */
+	/* Read BBT data */
+	if (bch_read_page(nandi, offs, bbt_info->bbt) < 0) {
+		dev_err(nandi->dev, "error while reading BBT %s:%u] at "
+			"0x%012llx [%u]\n", bbt_strs[bak], vers, offs, block);
+                /* We know there is a BBT, but we can not read it */
+		return 2;
+	}
+	/* Look for IBBT signatures in BBT reserved blocks only */
+	for (block = low_water; block < nandi->blocks_per_device; block++) {
 		offs = (loff_t)block << nandi->block_shift;
+		/* Skip if not BBT reserved */
+		if (bbt_get_block_mark(bbt_info->bbt, block) !=
+		      BBT_MARK_BAD_BBT_RSVD)
+			continue;
+		dev_info(nandi->dev, "block [%d] is bbt reserved\n", block);
 
 		if (bch_find_ibbt_sig(nandi, block, &bak, &vers, author)) {
-			dev_dbg(nandi->dev, "found BBT [%s:%u] at 0x%012llx "
+			dev_info(nandi->dev, "found BBT [%s:%u] at 0x%012llx "
 				"[%u] (%s)\n", bbt_strs[bak], vers, offs, block,
 				author);
 
@@ -1340,6 +1385,26 @@ static int bch_load_bbt(struct nandi_controller *nandi,
 
 	/* What have we found? */
 	if (bbt_info->bbt_block[0] == 0 && bbt_info->bbt_block[1] == 0) {
+		if (bbt_info->bbt) {
+			uint32_t block_lower = nandi->blocks_per_device -
+					       NAND_IBBT_NBLOCKS;
+			bbt_info->mem_based_only = 1;
+			/* The original driver reports four last blocks as bad,
+			/* but does not mark them in BBT. */
+			/* We need to rescue them! */
+			for (block = nandi->blocks_per_device - 1;
+			     block >= block_lower;
+			     block--) {
+				bbt_set_block_mark(bbt_info->bbt, block,
+						   BBT_MARK_BAD_WEAR);
+			}
+			dev_info(nandi->dev, "Rescued blocks [%d-%d]\n",
+				 block_lower, nandi->blocks_per_device - 1);
+			dev_info(nandi->dev, "no BBT reserved blocks found."
+				" Running with memory based BBT\n");
+			return 0;
+		}
+		/* Impossible to happen, but...*/
 		/* no primary, no mirror: return error*/
 		return 1;
 	} else if (bbt_info->bbt_block[0] == 0) {
@@ -1376,7 +1441,8 @@ static int bch_load_bbt(struct nandi_controller *nandi,
 	if (bch_read_page(nandi, offs, bbt_info->bbt) < 0) {
 		dev_err(nandi->dev, "error while reading BBT %s:%u] at "
 			"0x%012llx [%u]\n", bbt_strs[bak], vers, offs, block);
-		return 1;
+                /* We know there is a BBT, but we can not read it */
+		return 2;
 	}
 
 	/* Update other BBT if required */
@@ -1739,10 +1805,6 @@ static int mtd_block_isbad(struct mtd_info *mtd, loff_t offs)
 
 	block = offs >> nandi->block_shift;
 
-	/* Protect blocks reserved for BBTs */
-	if (block >= (nandi->blocks_per_device - NAND_IBBT_NBLOCKS))
-		return 1;
-
 	return bbt_is_block_bad(nandi->info.bbt_info.bbt, block);
 }
 
@@ -1767,12 +1829,12 @@ static int mtd_block_markbad(struct mtd_info *mtd, loff_t offs)
 
 	/* Update BBTs, incrementing bbt_vers */
 	nand_get_device(chip, mtd, FL_WRITING);
-	ret = bch_update_bbts(nandi, &nandi->info.bbt_info,
-			      NAND_IBBT_UPDATE_BOTH,
-			      nandi->info.bbt_info.bbt_vers[0] + 1);
+	bch_update_bbts(nandi, &nandi->info.bbt_info,
+			NAND_IBBT_UPDATE_BOTH,
+			nandi->info.bbt_info.bbt_vers[0] + 1);
 	nand_release_device(mtd);
 
-	return ret;
+	return 0;
 }
 
 static int mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
@@ -1860,7 +1922,16 @@ static void nandi_dump_bad_blocks(struct nandi_controller *nandi,
 
 	for (block = 0; block < nandi->blocks_per_device; block++) {
 		mark = bbt_get_block_mark(bbt, block);
-		if (mark != BBT_MARK_GOOD) {
+		if (mark == BBT_MARK_BAD_BBT_RSVD) {
+			uint32_t table;
+			pr_info("\t\tBlock 0x%08x [%05u] reserved for BBT\n",
+				block << nandi->block_shift, block);
+			for (table = 0; table < 2; table++)
+				if (block == nandi->info.bbt_info.bbt_block[table])
+					pr_info("\t\tBlock 0x%08x [%05u] used by BBT%d\n",
+						block << nandi->block_shift, block, table);
+		}
+		else if (mark != BBT_MARK_GOOD) {
 			pr_info("\t\tBlock 0x%08x [%05u] marked bad [%s]\n",
 				block << nandi->block_shift, block,
 				(mark == BBT_MARK_BAD_FACTORY) ?
@@ -2498,13 +2569,15 @@ static int __devinit stm_nand_bch_probe(struct platform_device *pdev)
 	/* Load Flash-resident BBT */
 	err = bch_load_bbt(nandi, bbt_info);
 
-	if (err) {
+	if (err > 1) return -ENXIO;    /* There is an unreadable BBT */
+	if (err == 1) {
 		dev_err(nandi->dev, "failed to find BBTs: "
 			"scan device for bad-block markers\n");
 		/* scan, build, and write BBT */
 		nandi_scan_build_bbt(nandi, bbt_info, chip->bbm);
 		if (bch_update_bbts(nandi, bbt_info, NAND_IBBT_UPDATE_BOTH,
 				    bbt_info->bbt_vers[0] + 1) != 0)
+			/* We found no BBTs and unable to write a new one */
 			return -ENXIO;
 	}
 
