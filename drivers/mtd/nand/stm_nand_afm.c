@@ -475,6 +475,47 @@ static struct nand_bbt_descr bbt_scan_lp = {
 	.pattern = scan_ff_pattern
 };
 
+static uint8_t bbt_pattern[] = {'B', 'b', 't', '0' };
+static uint8_t mirror_pattern[] = {'1', 't', 'b', 'B' };
+
+static struct nand_bbt_descr bbt_main_descr = {
+	.options = NAND_BBT_LASTBLOCK | NAND_BBT_CREATE | NAND_BBT_WRITE
+		| NAND_BBT_2BIT | NAND_BBT_VERSION | NAND_BBT_PERCHIP,
+	.offs =	7,
+	.len = 4,
+	.veroffs = 12,
+	.maxblocks = 4,
+	.pattern = bbt_pattern
+};
+
+static struct nand_bbt_descr bbt_mirror_descr = {
+	.options = NAND_BBT_LASTBLOCK | NAND_BBT_CREATE | NAND_BBT_WRITE
+		| NAND_BBT_2BIT | NAND_BBT_VERSION | NAND_BBT_PERCHIP,
+	.offs =	7,
+	.len = 4,
+	.veroffs = 12,
+	.maxblocks = 4,
+	.pattern = mirror_pattern
+};
+
+
+int afm_default_bbt(struct mtd_info *mtd)
+{
+	struct nand_chip *this = mtd->priv;
+        /* Is a flash based bad block table requested ? */
+	if (this->options & NAND_USE_FLASH_BBT) {
+		/* Use the default pattern descriptors */
+		if (!this->bbt_td) {
+			this->bbt_td = &bbt_main_descr;
+			this->bbt_md = &bbt_mirror_descr;
+		}
+	} else {
+		printk(KERN_ERR NAME ": afm_default_bbt error.\n");
+	}
+	return nand_scan_bbt(mtd, this->badblock_pattern);
+}
+
+
 
 /*
  * AFM Interrupts
@@ -2559,7 +2600,7 @@ static void afm_set_defaults(struct nand_chip *chip, int busw)
 	chip->block_markbad = NULL;
 	chip->write_buf = afm_write_buf;
 	chip->verify_buf = afm_verify_buf;
-	chip->scan_bbt = nand_default_bbt;
+	chip->scan_bbt = afm_default_bbt;
 #ifdef CONFIG_STM_NAND_AFM_CACHED
 	chip->read_buf = afm_read_buf_cached;
 #else
