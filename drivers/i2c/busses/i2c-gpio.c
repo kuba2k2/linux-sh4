@@ -105,6 +105,7 @@ static int __devinit i2c_gpio_probe(struct platform_device *pdev)
 
 	if (pdata->sda_is_open_drain) {
 		gpio_direction_output(pdata->sda_pin, 1);
+		stm_gpio_direction(pdata->sda_pin, STM_GPIO_DIRECTION_BIDIR);
 		bit_data->setsda = i2c_gpio_setsda_val;
 	} else {
 		gpio_direction_input(pdata->sda_pin);
@@ -113,6 +114,7 @@ static int __devinit i2c_gpio_probe(struct platform_device *pdev)
 
 	if (pdata->scl_is_open_drain || pdata->scl_is_output_only) {
 		gpio_direction_output(pdata->scl_pin, 1);
+		stm_gpio_direction(pdata->scl_pin, STM_GPIO_DIRECTION_BIDIR);
 		bit_data->setscl = i2c_gpio_setscl_val;
 	} else {
 		gpio_direction_input(pdata->scl_pin);
