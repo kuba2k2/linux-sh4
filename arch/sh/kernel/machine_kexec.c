@@ -22,6 +22,9 @@
 #include <asm/io.h>
 #include <asm/cacheflush.h>
 #include <asm/irq-ilc.h>
+#include <asm/stm-l2-cache.h>
+
+/* #define PARSE_PAGE_LIST */
 
 typedef void (*relocate_new_kernel_t)(unsigned long indirection_page,
 				      unsigned long reboot_code_buffer,
@@ -31,6 +34,7 @@ extern const unsigned char relocate_new_kernel[];
 extern const unsigned int relocate_new_kernel_size;
 extern void *gdb_vbr_vector;
 extern void *vbr_base;
+extern void machine_restart_notify(void);
 
 void machine_shutdown(void)
 {
@@ -103,6 +107,8 @@ void machine_kexec(struct kimage *image)
 
 	save_ftrace_enabled = __ftrace_enabled_save();
 
+	machine_restart_notify();
+
 	/* Interrupts aren't acceptable while we reboot */
 	local_irq_disable();
 
@@ -126,10 +132,44 @@ void machine_kexec(struct kimage *image)
 		     : "memory");
 #endif
 
+#ifdef PARSE_PAGE_LIST
+	{
+		unsigned long dst = 0;
+		unsigned long* ind = &page_list;
+		unsigned long cmd = *ind;
+		unsigned long segment = 0;
+
+		while (1) {
+		        unsigned long addr = ((cmd & 0x1fffffff) | P1SEG) & 0xfffffff0;
+			if (cmd & IND_DESTINATION) {
+				dst = addr;
+				++segment;
+				printk("Segment %ld located at 0x%lx\n",
+				       segment, dst);
+			}
+			else if (cmd & IND_INDIRECTION) {
+				ind = (unsigned long*)addr;
+				printk("New indirection address found: 0x%lx\n",
+				       (((long unsigned int)*ind) & 0x1fffffff) | P1SEG);
+			}
+			else if (cmd & IND_DONE) {
+				printk("Done.\n");
+				break;
+			}
+			else if (cmd & IND_SOURCE) {
+				printk("Copying 4096 bytes from 0x%lx to 0x%lx...\n",
+				       addr, dst);
+				dst += 4096;
+			}
+			cmd = *ind++;
+		}
+	}
+#endif
+
 	/* now call it */
 	rnk = (relocate_new_kernel_t) reboot_code_buffer;
 	(*rnk)(page_list, reboot_code_buffer,
-	       (unsigned long)phys_to_virt(image->start));
+	       ((unsigned long)phys_to_virt(image->start) & 0x1fffffff) | P1SEG);
 
 #ifdef CONFIG_KEXEC_JUMP
 	asm volatile("ldc %0, vbr" : : "r" (&vbr_base) : "memory");

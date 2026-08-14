@@ -19,6 +19,8 @@ relocate_new_kernel:
 	/* r5 = reboot_code_buffer */
 	/* r6 = start_address      */
 
+	mov.l	13f, r10        /* P1SEG */
+	mov.l	14f, r11        /* mask: 0x1fffffff */
 	mov.l	10f, r0		/* PAGE_SIZE */
 	add	r5, r0		/* setup new stack at end of control page */
 
@@ -151,8 +153,10 @@ swap_pages:
 0:
 	mov.l	@r4+,r0	  /* cmd = *ind++ */
 
-1:	/* addr = cmd & 0xfffffff0 */
+1:	/* addr = ((cmd & 0x1fffffff) | P1SEG) & 0xfffffff0 */
 	mov	r0,r2
+	and	r11,r2
+	or	r10,r2
 	mov	#-16,r1
 	and	r1,r2
 
@@ -224,6 +228,11 @@ swap_pages:
 	.long	0
 12:
 	.long	0x20000000 ! RB=1
+13:
+	.long	P1SEG
+14:
+	.long	0x1fffffff
+
 
 relocate_new_kernel_end:
 
