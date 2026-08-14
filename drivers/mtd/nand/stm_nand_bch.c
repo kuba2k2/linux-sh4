@@ -244,6 +244,42 @@ static void bch_configure_progs(struct nandi_controller *nandi)
 	bch_prog_erase_block.gen_cfg |= gen_cfg_ecc;
 }
 
+#ifdef CONFIG_STM_NAND_BCH_DEBUG
+static void nandi_dump_state(struct nandi_controller *nandi)
+{
+#define NANDI_DUMP_REG(x)	printk(KERN_INFO"\t0x%08x : 0x%08x [%s]\n", \
+				       (uint32_t)nandi-&gt;base + x,	\
+				       readl(nandi-&gt;base + x), #x)
+
+	printk(KERN_INFO "%s:\n", __func__);
+	NANDI_DUMP_REG(NANDBCH_BOOTBANK_CFG);
+	NANDI_DUMP_REG(NANDBCH_RBN_STA);
+	NANDI_DUMP_REG(NANDBCH_INT_EN);
+	NANDI_DUMP_REG(NANDBCH_INT_STA);
+	NANDI_DUMP_REG(NANDBCH_CTL_TIMING);
+	NANDI_DUMP_REG(NANDBCH_WEN_TIMING);
+	NANDI_DUMP_REG(NANDBCH_REN_TIMING);
+	NANDI_DUMP_REG(NANDBCH_CONTROLLER_CFG);
+	NANDI_DUMP_REG(NANDBCH_VERSION_REG);
+	NANDI_DUMP_REG(NANDBCH_ADDRESS_REG_1);
+	NANDI_DUMP_REG(NANDBCH_ADDRESS_REG_2);
+	NANDI_DUMP_REG(NANDBCH_ADDRESS_REG_3);
+	NANDI_DUMP_REG(NANDBCH_SEQ_REG_1);
+	NANDI_DUMP_REG(NANDBCH_SEQ_REG_2);
+	NANDI_DUMP_REG(NANDBCH_SEQ_REG_3);
+	NANDI_DUMP_REG(NANDBCH_SEQ_REG_4);
+	NANDI_DUMP_REG(NANDBCH_ADD);
+	NANDI_DUMP_REG(NANDBCH_EXTRA_REG);
+	NANDI_DUMP_REG(NANDBCH_CMD);
+	NANDI_DUMP_REG(NANDBCH_GEN_CFG);
+	NANDI_DUMP_REG(NANDBCH_SEQ_CFG);
+	NANDI_DUMP_REG(NANDBCH_SEQ_STA);
+	NANDI_DUMP_REG(NANDBCH_DATA_BUFFER_ENTRY_0);
+}
+#else
+#define nandi_dump_state(x)	do {} while (0)
+#endif
+
 /*
  * NANDi Interrupts (shared by Hamming and BCH controllers)
  */
@@ -298,13 +334,23 @@ static inline void bch_load_prog_cpu(struct nandi_controller *nandi,
 	memcpy_toio(nandi->base + NANDBCH_ADDRESS_REG_1, prog, 64);
 }
 
-static void bch_wait_seq(struct nandi_controller *nandi)
+static int bch_wait_seq(struct nandi_controller *nandi)
 {
 	int ret;
 
 	ret = wait_for_completion_timeout(&nandi->seq_completed, HZ/2);
-	if (!ret)
+	if (!ret) {
 		dev_err(nandi->dev, "BCH Seq timeout\n");
+ 	nandi_dump_state(nandi);
+		printk(KERN_INFO "\tbuf_list[0] = 0x%08x\n",
+		       nandi->buf_list[0]);
+		writel(CFG_RESET, nandi->base + NANDBCH_CONTROLLER_CFG);
+		udelay(1);
+		writel(CFG_ENABLE_AFM, nandi->base + NANDBCH_CONTROLLER_CFG);
+		return 1;
+ 	}
+
+	return 0;
 }
 
 static uint8_t bch_erase_block(struct nandi_controller *nandi,
@@ -430,6 +476,7 @@ static int bch_read_page(struct nandi_controller *nandi,
 }
 
 /* Returns the status of the NAND device following the write operation */
+#define BCH_MAX_WRITE_ATTEMPTS	3
 static uint8_t bch_write_page(struct nandi_controller *nandi,
 			      loff_t offs, const uint8_t *buf)
 {
@@ -438,7 +485,9 @@ static uint8_t bch_write_page(struct nandi_controller *nandi,
 	uint8_t *p = (uint8_t *)buf;
 	unsigned long list_phys;
 	unsigned long buf_phys;
-	uint8_t status;
+	uint8_t status =  NAND_STATUS_FAIL;
+	int ret;
+	int attempt = 0;
 
 	dev_dbg(nandi->dev, "%s: offs = 0x%012llx\n", __func__, offs);
 
@@ -448,31 +497,44 @@ static uint8_t bch_write_page(struct nandi_controller *nandi,
 	emiss_nandi_select(STM_NANDI_BCH);
 
 	nandi_enable_interrupts(nandi, NANDBCH_INT_SEQNODESOVER);
-	INIT_COMPLETION(nandi->seq_completed);
 
-	prog->addr = (uint32_t)((offs >> (nandi->page_shift - 8)) & 0xffffff00);
+	for (attempt = 0; attempt < BCH_MAX_WRITE_ATTEMPTS; attempt++) {
+		INIT_COMPLETION(nandi->seq_completed);
 
-	buf_phys = dma_map_single(NULL, p, page_size, DMA_TO_DEVICE);
-	memset(nandi->buf_list, 0x00, NANDI_BCH_BUF_LIST_SIZE);
-	nandi->buf_list[0] = buf_phys | (nandi->sectors_per_page - 1);
+		prog->addr = (uint32_t)((offs >> (nandi->page_shift - 8))
+					& 0xffffff00);
 
-	list_phys = dma_map_single(NULL, nandi->buf_list,
-				   NANDI_BCH_BUF_LIST_SIZE, DMA_TO_DEVICE);
+		buf_phys = dma_map_single(NULL, p, page_size, DMA_TO_DEVICE);
+		memset(nandi->buf_list, 0x00, NANDI_BCH_BUF_LIST_SIZE);
 
-	writel(list_phys, nandi->base + NANDBCH_BUFFER_LIST_PTR);
+		nandi->buf_list[0] = buf_phys | (nandi->sectors_per_page - 1);
 
-	bch_load_prog_cpu(nandi, prog);
+		list_phys = dma_map_single(NULL, nandi->buf_list,
+					   NANDI_BCH_BUF_LIST_SIZE,
+					   DMA_TO_DEVICE);
 
-	bch_wait_seq(nandi);
+		writel(list_phys, nandi->base + NANDBCH_BUFFER_LIST_PTR);
+
+		bch_load_prog_cpu(nandi, prog);
+
+		ret = bch_wait_seq(nandi);
+
+		dma_unmap_single(NULL, list_phys, NANDI_BCH_BUF_LIST_SIZE,
+				 DMA_TO_DEVICE);
+		dma_unmap_single(NULL, buf_phys, page_size, DMA_FROM_DEVICE);
+
+		if (ret == 0) {
+			status = (uint8_t)(readl(nandi->base +
+						 NANDBCH_CHECK_STATUS_REG_A)
+					   & 0xff);
+			break;
+		}
+
+		printk(KERN_INFO "%s: [%d] failed to write page at 0x%012llx\n",
+		       __func__, attempt, offs);
+	}
 
 	nandi_disable_interrupts(nandi, NANDBCH_INT_SEQNODESOVER);
-
-	dma_unmap_single(NULL, list_phys, NANDI_BCH_BUF_LIST_SIZE,
-			 DMA_TO_DEVICE);
-	dma_unmap_single(NULL, buf_phys, page_size, DMA_FROM_DEVICE);
-
-	status = (uint8_t)(readl(nandi->base +
-				 NANDBCH_CHECK_STATUS_REG_A) & 0xff);
 
 	return status;
 }
