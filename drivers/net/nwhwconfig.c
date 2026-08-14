@@ -16,6 +16,7 @@
 #include <linux/ethtool.h>
 #include <linux/etherdevice.h>
 #include <net/ip.h>
+#include <asm/setup.h>
 
 static struct eth_dev {
 	char dev_name[IFNAMSIZ];
@@ -46,7 +47,7 @@ static int parse_addr(char *str, struct sockaddr *addr)
  * Note that if the network device driver already uses a right
  * address this function doesn't replace any value.
  */
-static int __init nwhw_config(void)
+int __init nwhw_config(void)
 {
 	struct net_device *dev;
 	struct sockaddr s_addr;
@@ -126,13 +127,16 @@ device_initcall(nwhw_config);
  */
 static int __init nwhw_config_setup(char *str)
 {
+        char sstr[COMMAND_LINE_SIZE]; /* Save str to prevent strsep below to destroy it */
+	char *sstr_ptr = sstr;
 	char *opt;
 	int j = 0;
 
 	if (!str || !*str)
 		return 0;
 
-	while (((opt = strsep(&str, ";")) != NULL)
+	strcpy(sstr, str);
+	while (((opt = strsep(&sstr_ptr, ";")) != NULL)
 	       && (j < NETDEV_BOOT_SETUP_MAX)) {
 		char *p;
 
