@@ -538,6 +538,7 @@ mmc_send_bus_test(struct mmc_card *card, struct mmc_host *host, u8 opcode,
 	data.sg = &sg;
 	data.sg_len = 1;
 	sg_init_one(&sg, data_buf, len);
+	mmc_set_data_timeout(&data, card);
 	mmc_wait_for_req(host, &mrq);
 	err = 0;
 	if (opcode == MMC_BUS_TEST_R) {
