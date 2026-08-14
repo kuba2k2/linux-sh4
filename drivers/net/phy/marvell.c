@@ -82,6 +82,25 @@
 #define MII_M1011_PHY_STATUS_RESOLVED	0x0800
 #define MII_M1011_PHY_STATUS_LINK	0x0400
 
+#define M3015_LED_PARALLEL_SELECT  0x16
+#define M3015_TEST_MODE_SELECT     0x1d
+#define M3015_CALIBRATION_OVERRIDE 0x1e
+
+/* Bits and modes in M3015_TEST_MODE_SELECT */
+#define M3015_TMS_PAGE_MASK 0xffe0
+#define M3015_TMS_PAGE_10   0xa
+#define M3015_TMS_PAGE_11   0xb
+
+/* Bits and modes in M3015_LED_PARALLEL_SELECT */
+#define M3015_LPS_LED2_SHIFT     8
+#define M3015_LPS_LED2_MASK      0xf0ff
+#define M3015_LPS_LED2_INTERRUPT 0xe
+#define M3015_LPS_LED1_SHIFT     4
+#define M3015_LPS_LED1_MASK      0xff0f
+#define M3015_LPS_LED1_ACTIVITY  0xb
+#define M3015_LPS_LED0_SHIFT     0
+#define M3015_LPS_LED0_MASK      0xfff0
+#define M3015_LPS_LED0_LINK      0x5
 
 MODULE_DESCRIPTION("Marvell PHY driver");
 MODULE_AUTHOR("Andy Fleming");
@@ -490,6 +509,41 @@ static int m88e1121_did_interrupt(struct phy_device *phydev)
 	return 0;
 }
 
+static int m3015_config_init(struct phy_device *phydev)
+{
+        int result;
+
+	/* reset phy */
+	result = phy_read(phydev, MII_BMCR);
+	if (result < 0)
+		return result;
+	result |= BMCR_RESET;
+	result = phy_write(phydev, MII_BMCR, result);
+	if (result < 0)
+		return result;
+
+	result = phy_read(phydev, M3015_LED_PARALLEL_SELECT);
+	if (result < 0)
+		return result;
+
+	/* Configure the LED2 pin as an interrupt pin */
+	result &= M3015_LPS_LED2_MASK;
+	result |= (M3015_LPS_LED2_INTERRUPT << M3015_LPS_LED2_SHIFT);
+
+	/* Configure the yellow LED on the LED1 pin to show activity */
+	result &= M3015_LPS_LED1_MASK;
+	result |= (M3015_LPS_LED1_ACTIVITY << M3015_LPS_LED1_SHIFT);
+
+	/* Configure the green LED on the LED0 pin for link status */
+	result &= M3015_LPS_LED0_MASK;
+	result |= (M3015_LPS_LED0_LINK << M3015_LPS_LED0_SHIFT);
+	result = phy_write(phydev, M3015_LED_PARALLEL_SELECT, result);
+	if (result < 0)
+		return result;
+
+	return 0;
+}
+
 static struct phy_driver marvell_drivers[] = {
 	{
 		.phy_id = 0x01410c60,
@@ -581,6 +635,19 @@ static struct phy_driver marvell_drivers[] = {
 		.config_intr = &marvell_config_intr,
 		.driver = { .owner = THIS_MODULE },
 	},
+        {
+                .phy_id = 0x01410e20,
+                .phy_id_mask = 0xfffffff0,
+                .name = "Marvell 88E3015",
+                .features = PHY_BASIC_FEATURES | SUPPORTED_Pause,
+                .flags = PHY_HAS_INTERRUPT,
+                .config_init = &m3015_config_init,
+                .config_aneg = &marvell_config_aneg,
+                .read_status = &genphy_read_status,
+                .ack_interrupt = &marvell_ack_interrupt,
+                .config_intr = &marvell_config_intr,
+                .driver = {.owner = THIS_MODULE,},
+        }
 };
 
 static int __init marvell_init(void)
