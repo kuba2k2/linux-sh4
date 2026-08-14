@@ -567,7 +567,6 @@ static struct stm_plat_nand_flex_data stxh205_nand_flex_data;
 static struct stm_plat_nand_bch_data stxh205_nand_bch_data;
 
 static struct platform_device stxh205_nandi_device = {
-	.id			= -1,
 	.num_resources		= 3,
 	.resource		= (struct resource[]) {
 		STM_PLAT_RESOURCE_MEM_NAMED("nand_mem", 0xFE901000, 0x1000),
