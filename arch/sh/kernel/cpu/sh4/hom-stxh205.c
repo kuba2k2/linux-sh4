@@ -57,10 +57,16 @@ int platform_lpm_to_irq[8] = {
 };
 #endif
 
+#ifndef CONFIG_PM_DEEP_STANDBY
 #define SBC_GPIO_PORT(_nr)		(0xfe610000 + (_nr) * 0x1000)
-
+#if defined(CONFIG_SH_ST_B2067) || defined(CONFIG_SH_ST_B2064) || defined(CONFIG_SH_ST_B2075) || defined(CONFIG_ARRIS_VIP1113)
 #define LMI_RET_GPIO_PORT		3
-#define LMI_RET_GPIO_PIN		3
+#define LMI_RET_GPIO_PIN		2
+#else 
+#define LMI_RET_GPIO_PORT               3
+#define LMI_RET_GPIO_PIN                3
+#endif
+
 #define LMI_RETENTION_PIN	stm_gpio(LMI_RET_GPIO_PORT, LMI_RET_GPIO_PIN)
 
 static unsigned long stxh205_hom_table[] __cacheline_aligned = {
@@ -81,6 +87,7 @@ POKE32(SBC_MBX_WRITE_STATUS(0), 0x5),
 END_MARKER,
 
 };
+#endif /*CONFIG_PM_DEEP_STANDBY*/
 
 static void __iomem *early_console_base;
 
@@ -115,7 +122,10 @@ static int stxh205_hom_prepare(void)
 	
 	/* Notify the wakeup device to the external micro */
 	stm_notify_wakeup_devices(&stxh205_wkd);
-
+#ifdef CONFIG_PM_DEEP_STANDBY
+	*((int *)(0xfe4b4004)) = 0x5; 
+	while(1); 
+#endif
 	return 0;
 }
 
@@ -131,10 +141,11 @@ static int stxh205_hom_complete(void)
 }
 
 static struct stm_mem_hibernation stxh205_hom = {
-
+#ifndef CONFIG_PM_DEEP_STANDBY
 	.tbl_addr = (unsigned long)stxh205_hom_table,
 	.tbl_size = DIV_ROUND_UP(ARRAY_SIZE(stxh205_hom_table) *
 			sizeof(long), L1_CACHE_BYTES),
+#endif
 	.ops.begin = stxh205_hom_begin,
 	.ops.prepare = stxh205_hom_prepare,
 	.ops.complete = stxh205_hom_complete,
@@ -143,7 +154,7 @@ static struct stm_mem_hibernation stxh205_hom = {
 static int __init hom_stxh205_setup(void)
 {
 	int ret;
-
+#ifndef CONFIG_PM_DEEP_STANDBY
 	ret = gpio_request(LMI_RETENTION_PIN, "LMI retention mode");
 	if (ret) {
 		pr_err("[STM]: [PM]: [HoM]: GPIO for retention mode"
@@ -152,13 +163,14 @@ static int __init hom_stxh205_setup(void)
 	};
 
 	gpio_direction_output(LMI_RETENTION_PIN, 1);
-
+#endif 
 	ret = stm_hom_register(&stxh205_hom);
+#ifndef CONFIG_PM_DEEP_STANDBY
 	if (ret) {
 		gpio_free(LMI_RETENTION_PIN);
 		return ret;
 	}
-
+#endif 
 	early_console_base = (void *)
 		ioremap(stm_asc_configured_devices[stm_asc_console_device]
 			->resource[0].start, 0x1000);

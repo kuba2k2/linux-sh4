@@ -44,12 +44,14 @@ config STM_MIPHY_TAP
 	default n
 
 config STM_MIPHY_PCIE_MP
-	bool
+	bool "STMicroelectronics MiPhy Uport"
 	depends on STM_MIPHY
 	default y if CPU_SUBTYPE_STX7108
 	default y if CPU_SUBTYPE_FLI75XX
 	default y if CPU_SUBTYPE_STXH205
 	default n
+	---help---
+        This option adds support for the UPort interface to MiPhy.
 
 config STM_MIPHY_DUMMY
 	bool
@@ -276,6 +278,23 @@ config STM_LPM_POWER_PIO
                 e 0  means pio low will do power off
                 possible values are l and 0
                 default 0x0371 means PIO 3, PIN7 and level high will  do power 
+config	STM_HOM_HPD_ENABLE 
+	bool "This enables HDMI HPD support wakeup from HOM"
+	depends on STM_LPM && CPU_SUBTYPE_STXH205 && HIBERNATION_ON_MEMORY
+	default n
+	---help---
+		HDMI HPS PIO must be in always on domain 
+		Enable this option and select STM_LPM_HDMI_HPD, on which 
+		PIO HDMI HPD signal is connected 
+ 	
+config STM_LPM_HDMI_HPD
+       hex "HDMI HPD PIO"
+       depends on STM_HOM_HPD_ENABLE
+       default "0x25"
+       ---help---
+               This option is to select HDMI HPD PIO for External Interrupt.
+               0xab , ab is PIO number
+               where a is PIO_PORT and b is PIO_PIN
 
 config STM_LPM_RD_MONITOR
 	bool "STM Low Power Monitor power key press on GPIO"

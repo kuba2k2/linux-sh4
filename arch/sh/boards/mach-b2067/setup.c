@@ -281,10 +281,10 @@ static int __init device_init(void)
 		});
 
 	stxh205_configure_nand(&(struct stm_nand_config) {
-			.driver = stm_nand_flex,
+			.driver = stm_nand_bch,
 			.nr_banks = 1,
 			.banks = &b2067_nand_flash,
-			.rbn.flex_connected = 1,});
+			.bch_ecc_cfg = BCH_ECC_CFG_18BIT});
 
 	stxh205_configure_spifsm(&b2067_serial_flash);
 

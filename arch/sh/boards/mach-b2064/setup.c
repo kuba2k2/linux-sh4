@@ -26,6 +26,7 @@
 #include <linux/stm/sysconf.h>
 #include <asm/irq-ilc.h>
 
+#define B2064_GPIO_FLASH_WP		stm_gpio(6, 2)
 #ifndef CONFIG_SH_ST_B2064C_BOARD
 #define B2064_GPIO_POWER_ON_ETH		stm_gpio(2, 5)
 #else
@@ -95,9 +96,9 @@ static struct tm1668_key b2064_front_panel_keys[] = {
 	{ 0x00800000, KEY_DOWN, "Down (SWF7)" },
 	{ 0x00008000, KEY_LEFT, "Left (SWF6)" },
 	{ 0x00000010, KEY_RIGHT, "Right (SWF5)" },
-	{ 0x00000080, KEY_OK, "Menu/OK (SWF1)" },
-	{ 0x00100000, KEY_BACK, "Back (SWF4)" },
-	{ 0x80000000, KEY_TV, "DOXTV (SWF9)" },
+	{ 0x00000080, KEY_KPENTER, "Menu/OK (SWF1)" },
+	{ 0x00100000, KEY_F10, "Back (SWF4)" },
+	{ 0x80000000, KEY_F12, "DOXTV (SWF9)" },
 };
 
 static struct tm1668_character b2064_front_panel_characters[] = {
@@ -122,12 +123,12 @@ static struct platform_device b2064_front_panel = {
 		.brightness = 8,
 		.characters_num = ARRAY_SIZE(b2064_front_panel_characters),
 		.characters = b2064_front_panel_characters,
-		.text = "H239",
+		.text = "ALU-",
 	},
 };
 
 static struct gpio_keys_button b2064_fp_gpio_keys_button = {
-	.code = KEY_SUSPEND,
+	.code = 0xab, // KEY_SUSPEND
 	.gpio = stm_gpio(15, 7),
 	.desc = "Standby",
 };
@@ -167,13 +168,17 @@ static struct stm_plat_spifsm_data b2064_serial_flash =  {
 		 * Reset signal can be routed to UM7 (SO16 option) by fitting
 		 * RM52 (default is DNF)
 		 */
-		.reset_signal = 0,
+		.reset_signal = 0, /* Reset signal can be routed to UD16 if RD21
+				    * fitted (default is DNF)
+				    */
 	},
 };
 
 /* NAND Flash */
 static struct stm_nand_bank_data b2064_nand_flash = {
-	.csn		= 0,	/* Controlled by SW4 */
+	.csn		= 0,	/* Rev A/B : set SW4 2-3 (EMI_CS0 -> NAND_CS)
+				 * Rev C   : EMI_CS0 hardwired to NAND_CS
+				 */
 	.options	= NAND_NO_AUTOINCR | NAND_USE_FLASH_BBT,
 	.nr_partitions	= 2,
 	.partitions	= (struct mtd_partition []) {
@@ -295,11 +300,18 @@ static int __init device_init(void)
 			.no_mmc_boot_data_error = 1,
 		});
 
+	/*
+	 * NAND MTD has no concept of write-protect, so permanently disable WP
+	 */
+	gpio_request(B2064_GPIO_FLASH_WP, "FLASH_WP");
+	gpio_direction_output(B2064_GPIO_FLASH_WP, 1);
+
 	stxh205_configure_nand(&(struct stm_nand_config) {
-			.driver = stm_nand_flex,
+			.driver = stm_nand_bch,
 			.nr_banks = 1,
 			.banks = &b2064_nand_flash,
-			.rbn.flex_connected = 1,});
+			.rbn.flex_connected = 1,
+			.bch_ecc_cfg = BCH_ECC_CFG_AUTO});
 
 	stxh205_configure_spifsm(&b2064_serial_flash);
 

@@ -24,6 +24,12 @@
 #include <asm/tlbflush.h>
 #include <asm/mmu.h>
 
+#if 0
+#define DPRINTK(fmt, args...) printk(KERN_ERR "%s: " fmt, __FUNCTION__, ## args)
+#else
+#define DPRINTK(fmt, args...) do { ; } while (0)
+#endif
+
 /*
  * Remap an arbitrary physical address space into the kernel virtual
  * address space.
@@ -85,9 +91,19 @@ static void __iomem *__ioremap_prot(unsigned long phys_addr, unsigned long size,
 	size = PAGE_ALIGN(last_addr+1) - phys_addr;
 
 #ifdef CONFIG_PMB
+#if CONFIG_MEMORY_SIZE > 0x20000000
+    /*DC For 1GB DDR configs, we keep PMBs for cached mappings (except 16MB PMB15) DC*/
+    /*DC For uncached mappings we skip PMBs and will instead go into mem region P3 DC*/
+    if(cached)
+    {
+#endif
 	addr = pmb_remap(phys_addr, size, cached ? _PAGE_CACHABLE : 0);
 	if (addr)
 		return (void __iomem *)(offset + (char *)addr);
+#if CONFIG_MEMORY_SIZE > 0x20000000
+    }
+	DPRINTK("For large DDR configs, request uncached mappings NOT in P1/P2 (with PMBs) but in P3 (with TLBs) => Phys addr= 0x%lx    Size= 0x%lx\n", phys_addr, size);
+#endif
 #endif
 
 	area = get_vm_area(size, VM_IOREMAP);

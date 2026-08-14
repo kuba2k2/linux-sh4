@@ -33,6 +33,7 @@
 
 #include "stm_nand_ecc.h"
 #include "stm_nand_regs.h"
+#include "stm_nand_bbt.h"
 
 #define NAME	"stm-nand-afm"
 
@@ -458,24 +459,6 @@ static struct nand_ecclayout boot_oob_64 = {
 };
 #endif
 
-/* Pattern descriptors for scanning bad-block scanning - add support for AFM ECC
- * scheme */
-static uint8_t scan_ff_pattern[] = { 0xff, 0xff };
-static struct nand_bbt_descr bbt_scan_sp = {
-
-	.options = (NAND_BBT_SCAN2NDPAGE | NAND_BBT_SCANSTMAFMECC),
-	.offs = 5,
-	.len = 1,
-	.pattern = scan_ff_pattern
-};
-static struct nand_bbt_descr bbt_scan_lp = {
-	.options = (NAND_BBT_SCAN2NDPAGE | NAND_BBT_SCANSTMAFMECC),
-	.offs = 0,
-	.len = 2,
-	.pattern = scan_ff_pattern
-};
-
-
 /*
  * AFM Interrupts
  */
@@ -618,7 +601,7 @@ static void afm_set_timings(struct stm_nand_afm_controller *afm,
 }
 
 /* Initialise the AFM NAND controller */
-static struct stm_nand_afm_controller * __init
+static struct stm_nand_afm_controller * __devinit
 afm_init_controller(struct platform_device *pdev)
 {
 	struct stm_plat_nand_flex_data *pdata = pdev->dev.platform_data;
@@ -725,6 +708,8 @@ afm_init_controller(struct platform_device *pdev)
 	afm_writereg(NAND_EDGE_CFG_RBN_RISING, NANDHAM_INT_EDGE_CFG);
 	afm_writereg(NAND_INT_ENABLE, NANDHAM_INT_EN);
 
+	platform_set_drvdata(pdev, afm);
+
 	/* Success :-) */
 	return afm;
 
@@ -745,9 +730,11 @@ afm_init_controller(struct platform_device *pdev)
 
 }
 
-static void __devexit afm_exit_controller(struct platform_device *pdev)
+static void afm_exit_controller(struct platform_device *pdev)
 {
 	struct stm_nand_afm_controller *afm = platform_get_drvdata(pdev);
+
+	platform_set_drvdata(pdev, NULL);
 
 	free_irq(afm->irq, afm);
 #ifdef CONFIG_STM_NAND_AFM_CACHED
@@ -1047,7 +1034,8 @@ static int afm_do_read_ops(struct mtd_info *mtd, loff_t from,
 
 			/* Transfer not aligned data */
 			if (!aligned) {
-				chip->pagebuf = realpage;
+				chip->pagebuf = (ops->mode == MTD_OOB_RAW) ?
+					-1 : realpage;
 				memcpy(buf, chip->buffers->databuf + col,
 				       bytes);
 			}
@@ -1711,26 +1699,6 @@ static void afm_erase_cmd(struct mtd_info *mtd, int page)
 	afm_disable_interrupts(afm, NANDHAM_INT_SEQ_DREQ);
 }
 
-static int afm_correct_ecc(struct mtd_info *mtd, unsigned char *buf,
-			   unsigned char *read_ecc, unsigned char *calc_ecc)
-{
-	/* No error */
-	if ((read_ecc[0] ^ calc_ecc[0]) == 0 &&
-	    (read_ecc[1] ^ calc_ecc[1]) == 0 &&
-	    (read_ecc[2] ^ calc_ecc[2]) == 0)
-		return 0;
-
-	/* Special test for freshly erased page */
-	if (read_ecc[0] == 0xff && calc_ecc[0] == 0x00 &&
-	    read_ecc[1] == 0xff && calc_ecc[1] == 0x00 &&
-	    read_ecc[2] == 0xff && calc_ecc[2] == 0x00)
-		return 0;
-
-	/* Use nand_ecc.c:nand_correct_data() function */
-	return nand_correct_data(mtd, buf, read_ecc, calc_ecc);
-
-}
-
 /* AFM: Read Page and OOB Data with ECC */
 static int afm_read_page_ecc(struct mtd_info *mtd, struct nand_chip *chip,
 			     uint8_t *buf, int page)
@@ -1792,12 +1760,18 @@ static int afm_read_page_ecc(struct mtd_info *mtd, struct nand_chip *chip,
 		p += eccsize;
 	}
 
+	/* Check for empty page before attempting ECC fixes */
+	if (stmnand_test_empty_page(ecc_code, ecc_calc, eccsteps, eccbytes,
+				    buf, chip->oob_poi,
+				    mtd->writesize, mtd->oobsize, 1))
+		return 0;
+
 	/* Detect/Correct ECC errors */
 	p = buf;
 	for (i = 0 ; eccsteps; eccsteps--, i += eccbytes, p += eccsize) {
 		int stat;
 
-		stat = afm_correct_ecc(mtd, p, &ecc_code[i], &ecc_calc[i]);
+		stat = nand_correct_data(mtd, p, &ecc_code[i], &ecc_calc[i]);
 
 		if (stat == -1) {
 			mtd->ecc_stats.failed++;
@@ -2405,6 +2379,12 @@ static int afm_read_page_boot(struct mtd_info *mtd, struct nand_chip *chip,
 	eccsteps = chip->ecc.steps;
 	p = buf;
 
+	/* Check for empty page before attempting ECC fixes */
+	if (stmnand_test_empty_page(ecc_code, ecc_calc, eccsteps, eccbytes,
+				    buf, chip->oob_poi,
+				    mtd->writesize, mtd->oobsize, 1))
+		return 0;
+
 	for (i = 0 ; eccsteps; eccsteps--, i += eccbytes, p += eccsize) {
 		int stat;
 
@@ -2559,7 +2539,7 @@ static void afm_set_defaults(struct nand_chip *chip, int busw)
 	chip->block_markbad = NULL;
 	chip->write_buf = afm_write_buf;
 	chip->verify_buf = afm_verify_buf;
-	chip->scan_bbt = nand_default_bbt;
+	chip->scan_bbt = stmnand_scan_bbt;
 #ifdef CONFIG_STM_NAND_AFM_CACHED
 	chip->read_buf = afm_read_buf_cached;
 #else
@@ -2743,21 +2723,14 @@ static int afm_scan_tail(struct mtd_info *mtd)
 
 	if (mtd->writesize == 512 && mtd->oobsize == 16) {
 		chip->ecc.layout = &afm_oob_16;
-		chip->badblock_pattern = &bbt_scan_sp;
 	} else if (mtd->writesize == 2048 && mtd->oobsize == 64) {
 		chip->ecc.layout = &afm_oob_64;
-		chip->badblock_pattern = &bbt_scan_lp;
 	} else {
 		dev_err(afm->dev, "Unsupported chip type "
 			"[pagesize = %d, oobsize = %d]\n",
 			mtd->writesize, mtd->oobsize);
 		return 1;
 	}
-
-#ifdef CONFIG_STM_NAND_AFM_BOOTMODESUPPORT
-	/* Handle boot-mode ECC when scanning for bad blocks */
-	chip->badblock_pattern->options |= NAND_BBT_SCANSTMBOOTECC;
-#endif
 
 	/* Set ECC parameters and call-backs */
 	chip->ecc.mode = NAND_ECC_HW;
@@ -2891,6 +2864,8 @@ static int find_block_zero(struct mtd_info *mtd)
 	pages_per_block = 1 << (chip->phys_erase_shift - chip->page_shift);
 
 	block_end = min(512UL, (data->boot_end >> chip->phys_erase_shift));
+
+	chip->pagebuf = -1;
 
 	for (block = 0; block < block_end; block++) {
 		offs = block << chip->phys_erase_shift;
@@ -3032,10 +3007,10 @@ static int pbl_boot_boundary(struct mtd_info *mtd, uint32_t *boundary)
 #endif
 
 
-static struct stm_nand_afm_device * __init
+static struct stm_nand_afm_device * __devinit
 afm_init_bank(struct stm_nand_afm_controller *afm,
 	      struct stm_nand_bank_data *bank,
-	      const char *name)
+	      struct platform_device *pdev)
 {
 	struct stm_nand_afm_device *data;
 	int err;
@@ -3060,6 +3035,7 @@ afm_init_bank(struct stm_nand_afm_controller *afm,
 	data->chip.priv = data;
 	data->mtd.priv = &data->chip;
 	data->mtd.owner = THIS_MODULE;
+	data->mtd.dev.parent = &pdev->dev;
 	data->dev = afm->dev;
 
 	/* Use hwcontrol structure to manage access to AFM Controller */
@@ -3067,7 +3043,7 @@ afm_init_bank(struct stm_nand_afm_controller *afm,
 	data->chip.state = FL_READY;
 
 	/* Assign more sensible name (default is string from nand_ids.c!) */
-	data->mtd.name = name;
+	data->mtd.name = dev_name(&pdev->dev);
 	data->csn = bank->csn;
 
 	data->timing_data = bank->timing_data;
@@ -3080,6 +3056,17 @@ afm_init_bank(struct stm_nand_afm_controller *afm,
 		dev_err(afm->dev, "device scan failed\n");
 		err = -ENXIO;
 		goto err2;
+	}
+
+	/* If all blocks are marked bad, mount as "recovery" partition */
+	if (stmnand_blocks_all_bad(&data->mtd)) {
+		dev_err(afm->dev, "initiating NAND Recovery Mode\n");
+		data->mtd.name = "NAND RECOVERY MODE";
+		err = add_mtd_device(&data->mtd);
+		if (err)
+			goto err2;
+
+		return data;
 	}
 
 #ifdef CONFIG_MTD_PARTITIONS
@@ -3169,31 +3156,47 @@ afm_init_bank(struct stm_nand_afm_controller *afm,
 /*
  * stm-nand-afm device probe
  */
-static int __init stm_afm_probe(struct platform_device *pdev)
+static int __devinit stm_afm_probe(struct platform_device *pdev)
 {
 	struct stm_plat_nand_flex_data *pdata = pdev->dev.platform_data;
 	struct stm_nand_bank_data *bank;
 	struct stm_nand_afm_controller *afm;
+	struct stm_nand_afm_device *data;
 	int n;
-	int res;
+	int err = 0;
 
 	afm = afm_init_controller(pdev);
 	if (IS_ERR(afm)) {
 		dev_err(&pdev->dev, "failed to initialise NAND Controller.\n");
-		res = PTR_ERR(afm);
-		return res;
+		err = PTR_ERR(afm);
+		return err;
 	}
 
 	bank = pdata->banks;
 	for (n = 0; n < pdata->nr_banks; n++) {
-		afm->devices[n] = afm_init_bank(afm, bank,
-						dev_name(&pdev->dev));
+		data = afm_init_bank(afm, bank, pdev);
+
+		if (IS_ERR(data)) {
+			err = PTR_ERR(data);
+			goto err1;
+		}
+
+		afm->devices[n] = data;
 		bank++;
 	}
 
-	platform_set_drvdata(pdev, afm);
-
 	return 0;
+
+ err1:
+	while (--n > 0) {
+		data = afm->devices[n];
+		nand_release(&data->mtd);
+		kfree(data);
+	}
+
+	afm_exit_controller(pdev);
+
+	return err;
 }
 
 
@@ -3215,8 +3218,6 @@ static int __devexit stm_afm_remove(struct platform_device *pdev)
 	}
 
 	afm_exit_controller(pdev);
-
-	platform_set_drvdata(pdev, NULL);
 
 	return 0;
 }

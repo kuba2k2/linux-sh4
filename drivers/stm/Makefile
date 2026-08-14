@@ -40,7 +40,9 @@ obj-$(CONFIG_CPU_SUBTYPE_STXH205)	+= stxh205_lpm.o lpm_mb.o stapi_device.o
 obj-$(CONFIG_CPU_SUBTYPE_STX7108)	+= lpm_i2c.o
 obj-$(CONFIG_STM_LPM_RD_MONITOR)    += lpm_gpio_monitor.o
 endif
-
+ifdef CONFIG_STM_LPM_HDMI_HPD
+obj-$(CONFIG_CPU_SUBTYPE_STXH205)       += lpm_gpio.o
+endif
 obj-$(CONFIG_CPU_SUBTYPE_FLI75XX)	+= fli75xx.o fli75xx_clock.o fli75xx_audio.o fli75xx_comms.o fli75xx_hispeed.o fli75xx_pci.o
 obj-$(CONFIG_CPU_SUBTYPE_STXH205)	+= stxh205.o stxh205_clock.o stxh205_comms.o stxh205_hispeed.o stxh205_pci.o pio-control.o
 obj-$(CONFIG_CPU_SUBTYPE_STX5197)	+= stx5197.o stx5197_clock.o

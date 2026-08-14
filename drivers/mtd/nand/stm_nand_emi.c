@@ -38,6 +38,8 @@
 #include <linux/stm/nand.h>
 #include <asm/dma.h>
 
+#include "stm_nand_bbt.h"
+
 #ifdef CONFIG_MTD_PARTITIONS
 #include <linux/mtd/partitions.h>
 #endif
@@ -561,9 +563,9 @@ static int nand_config_emi(int bank, struct stm_nand_timing_data *td)
 /*
  * Probe for the NAND device.
  */
-static struct stm_nand_emi * __init nand_probe_bank(
+static struct stm_nand_emi * __devinit nand_probe_bank(
 	struct stm_nand_bank_data *bank, int rbn_gpio,
-	const char* name)
+	struct platform_device *pdev)
 {
 	struct stm_nand_emi *data;
 	struct stm_nand_timing_data *tm;
@@ -592,7 +594,7 @@ static struct stm_nand_emi * __init nand_probe_bank(
 	}
 
 	/* Request IO Memory */
-	if (!request_mem_region(data->emi_base, data->emi_size, name)) {
+	if (!request_mem_region(data->emi_base, data->emi_size, NAME)) {
 		printk(KERN_ERR NAME ": Request mem 0x%x region failed\n",
 		       data->emi_base);
 		res = -ENODEV;
@@ -640,9 +642,10 @@ static struct stm_nand_emi * __init nand_probe_bank(
 	data->chip.priv = data;
 	data->mtd.priv = &data->chip;
 	data->mtd.owner = THIS_MODULE;
+	data->mtd.dev.parent = &pdev->dev;
 
 	/* Assign more sensible name (default is string from nand_ids.c!) */
-	data->mtd.name = name;
+	data->mtd.name = dev_name(&pdev->dev);
 
 	tm = bank->timing_data;
 
@@ -689,11 +692,24 @@ static struct stm_nand_emi * __init nand_probe_bank(
 	/* Copy chip options from platform data */
 	data->chip.options = bank->options;
 
+	data->chip.scan_bbt = stmnand_scan_bbt;
+
 	/* Scan to find existance of the device */
 	if (nand_scan(&data->mtd, 1)) {
 		printk(KERN_ERR NAME ": nand_scan failed\n");
 		res = -ENXIO;
 		goto out6;
+	}
+
+	/* If all blocks are marked bad, mount as "recovery" partition */
+	if (stmnand_blocks_all_bad(&data->mtd)) {
+		printk(KERN_ERR NAME ": initiating NAND Recovery Mode\n");
+		data->mtd.name = "NAND RECOVERY MODE";
+		res = add_mtd_device(&data->mtd);
+		if (res)
+			goto out6;
+
+		return data;
 	}
 
 #ifdef CONFIG_MTD_PARTITIONS
@@ -732,14 +748,36 @@ static struct stm_nand_emi * __init nand_probe_bank(
 	return ERR_PTR(res);
 }
 
-static int __init stm_nand_emi_probe(struct platform_device *pdev)
+static void nand_remove_bank(struct stm_nand_emi *emi,
+			     struct stm_nand_bank_data *data)
+{
+	nand_release(&emi->mtd);
+
+#ifdef CONFIG_MTD_PARTITIONS
+	if (emi->parts && emi->parts != data->partitions)
+		kfree(emi->parts);
+#endif
+	iounmap(emi->io_addr);
+	iounmap(emi->io_cmd);
+#ifdef CONFIG_STM_NAND_EMI_CACHED
+	iounmap(emi->io_data);
+#endif
+	iounmap(emi->io_base);
+	release_mem_region(emi->emi_base, emi->emi_size);
+#ifdef CONFIG_STM_NAND_EMI_FDMA
+	exit_fdma_nand(emi);
+#endif
+	kfree(emi);
+}
+
+static int __devinit stm_nand_emi_probe(struct platform_device *pdev)
 {
 	struct stm_plat_nand_emi_data *pdata = pdev->dev.platform_data;
-	int res;
+	struct stm_nand_emi_group *group;
+	struct stm_nand_emi *emi;
+	int err;
 	int n;
 	int rbn_gpio;
-	struct stm_nand_emi_group *group;
-	struct stm_nand_bank_data *bank;
 
 	group = kzalloc(sizeof(struct stm_nand_emi_group) +
 			(sizeof(struct stm_nand_emi *) * pdata->nr_banks),
@@ -749,8 +787,8 @@ static int __init stm_nand_emi_probe(struct platform_device *pdev)
 
 	rbn_gpio = pdata->emi_rbn_gpio;
 	if (gpio_is_valid(rbn_gpio)) {
-		res = gpio_request(rbn_gpio, "nand_RBn");
-		if (res == 0) {
+		err = gpio_request(rbn_gpio, "nand_RBn");
+		if (err == 0) {
 			gpio_direction_input(rbn_gpio);
 		} else {
 			dev_err(&pdev->dev, "nand_rbn unavailable. "
@@ -762,16 +800,32 @@ static int __init stm_nand_emi_probe(struct platform_device *pdev)
 	group->rbn_gpio = rbn_gpio;
 	group->nr_banks = pdata->nr_banks;
 
-	bank = pdata->banks;
-	for (n=0; n<pdata->nr_banks; n++) {
-		group->banks[n] = nand_probe_bank(bank, rbn_gpio,
-						  dev_name(&pdev->dev));
-		bank++;
+	for (n = 0; n < pdata->nr_banks; n++) {
+		emi = nand_probe_bank(&pdata->banks[n], rbn_gpio, pdev);
+
+		if (IS_ERR(emi)) {
+			err = PTR_ERR(emi);
+			goto err1;
+		}
+
+		group->banks[n] = emi;
 	}
 
 	platform_set_drvdata(pdev, group);
 
 	return 0;
+
+ err1:
+	while (--n > 0)
+		nand_remove_bank(group->banks[n], &pdata->banks[n]);
+
+	if (gpio_is_valid(group->rbn_gpio))
+		gpio_free(group->rbn_gpio);
+
+	platform_set_drvdata(pdev, NULL);
+	kfree(group);
+
+	return err;
 }
 
 /*
@@ -780,33 +834,11 @@ static int __init stm_nand_emi_probe(struct platform_device *pdev)
 static int __devexit stm_nand_emi_remove(struct platform_device *pdev)
 {
 	struct stm_nand_emi_group *group = platform_get_drvdata(pdev);
-#ifdef CONFIG_MTD_PARTITIONS
 	struct stm_plat_nand_emi_data *pdata = pdev->dev.platform_data;
-#endif
 	int n;
 
-	for (n=0; n<group->nr_banks; n++) {
-		struct stm_nand_emi *data = group->banks[n];
-
-		nand_release(&data->mtd);
-
-#ifdef CONFIG_MTD_PARTITIONS
-		if (data->parts && data->parts != pdata->banks[n].partitions)
-			kfree(data->parts);
-#endif
-
-		iounmap(data->io_addr);
-		iounmap(data->io_cmd);
-#ifdef CONFIG_STM_NAND_EMI_CACHED
-		iounmap(data->io_data);
-#endif
-		iounmap(data->io_base);
-		release_mem_region(data->emi_base, data->emi_size);
-#ifdef CONFIG_STM_NAND_EMI_FDMA
-		exit_fdma_nand(data);
-#endif
-		kfree(data);
-	}
+	for (n = 0; n < group->nr_banks; n++)
+		nand_remove_bank(group->banks[n], &pdata->banks[n]);
 
 	if (gpio_is_valid(group->rbn_gpio))
 		gpio_free(group->rbn_gpio);

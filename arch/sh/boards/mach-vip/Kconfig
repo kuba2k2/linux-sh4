@@ -1,0 +1,20 @@
+menu "ARRIS VIP1113 TEF Options"
+
+config ARRIS_IPSTB
+	bool "ARRIS VIP1113 TEF board"
+	help
+	  Configure for ARRIS VIP1113 TEF board.
+
+choice
+        prompt "Board type"
+        depends on ARRIS_IPSTB
+
+	config ARRIS_VIP1113
+		bool "VIP1113"
+		select CPU_SUBTYPE_STXH205
+		select SYS_SUPPORTS_PCI
+		help
+		  Configure for ARRIS VIP1113 TEF board.
+
+endchoice
+endmenu

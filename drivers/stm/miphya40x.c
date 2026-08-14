@@ -136,8 +136,13 @@ static int miphya40x_sata_start(int port, struct stm_miphy_device *miphy_dev)
 	reg_write(port, 0x84, 0xE0);
 	reg_write(port, 0xD0, 0x01);
 
-	while (reg_read(port, 0x69) != 0x64)
-		cpu_relax();
+	while (reg_read(port, 0x69) != 0x64) {
+	      /* Register has to be written twice according to ST-Linux.
+	       * They had unspecified problems if they did not... */
+		reg_write(port, 0x50, 0x9D);
+		reg_write(port, 0x50, 0x9D);
+ 		cpu_relax();
+}
 
 	while ((reg_read(port, 0x1) & 0x03) != 0x03)
 		cpu_relax();

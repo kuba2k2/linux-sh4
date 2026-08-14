@@ -389,6 +389,14 @@ config SH_ST_B2069
 	  Select B2069 if configuring for an
 	  STMicroelectronics STx7111 KC Reference Board
 
+config SH_ST_B2075
+	bool "B2075: STxH205-HDK Reference board"
+	depends on CPU_SUBTYPE_STXH205
+	default n
+	help
+	  Select SH_ST_B2075 if configuring for a
+	  STMicroelectronics STxH205-HDK Reference Board.
+
 config SH_ST_B2076
 	bool "B2076: STxH207-HVK (LiegeC) processor module board"
 	depends on CPU_SUBTYPE_STXH205
@@ -398,6 +406,14 @@ config SH_ST_B2076
 	  Select SH_ST_B2076 if configuring for a
 	  STMicroelectronics STxH207-HVK processor module board
 	  for a STxH207xKx (FPBGA).
+
+config SH_ST_B2108
+        bool "B2108: STxH205-OTT Reference board"
+        depends on CPU_SUBTYPE_STXH205
+        default n
+        help
+          Select SH_ST_B2108 if configuring for a
+          STMicroelectronics STxH205-OTT Reference Board.
 
 config SH_ST_CAB5197
 	bool "CAB5197: STx5197 CAB reference board"
@@ -864,6 +880,7 @@ config SH_ST_MB705_FPBUTTON
 	  Select this option to enable a simple driver for the front
 	  pannel button on the mb705.
 
+source "arch/sh/boards/mach-vip/Kconfig"
 source "arch/sh/boards/mach-r2d/Kconfig"
 source "arch/sh/boards/mach-highlander/Kconfig"
 source "arch/sh/boards/mach-sdk7780/Kconfig"

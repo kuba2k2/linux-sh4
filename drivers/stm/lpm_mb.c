@@ -592,6 +592,7 @@ static int lpm_load_segment(struct stm_lpm_driver_data *lpm_drv_p,
 		data + phdr->p_offset, size);
 	return 0;
 }
+extern int stm_lpm_gpio_init(void); 
 
 /************************************************************************/
 /*                 lpm_load_fw                                          */
@@ -648,7 +649,7 @@ static int lpm_load_fw(const struct firmware *fw,
 /* now firmware is loaded inform SBC about wake up PIO */
 	{
 		int  PIO_Info=CONFIG_STM_LPM_POWER_PIO; 
-		struct stm_lpm_pio_setting  configurepio;
+		struct stm_lpm_pio_setting  configurepio = {0};
 		if(PIO_Info & 1) 
 			configurepio.pio_level=STM_LPM_PIO_HIGH;       	
 		configurepio.interrupt_enabled=0;
@@ -658,6 +659,11 @@ static int lpm_load_fw(const struct firmware *fw,
         	configurepio.pio_pin=(PIO_Info & 0xF0)>> 0x4 ;
 		/*wait for 100 ms before sending message */
         	stm_lpm_setup_pio(&configurepio);
+#ifdef CONFIG_STM_LPM_HDMI_HPD
+		err = stm_lpm_gpio_init();
+		if(err < 0)
+			lpm_debug("LPM:invalid HDMI PIO configuration");
+#endif
 
 	}        
 #endif 

@@ -479,6 +479,9 @@ int __init stxh205_configure_ssc_i2c(int ssc, struct stxh205_ssc_config *config)
 
 	plat_data->pad_config = pad_config;
 	plat_data->i2c_fastmode = config->i2c_fastmode;
+	if (ssc > 3)
+		clk_add_alias_platform_device(NULL, &stxh205_ssc_devices[ssc],
+			"sbc_comms_clk", NULL);
 
 	/* I2C bus number reservation (to prevent any hot-plug device
 	 * from using it) */

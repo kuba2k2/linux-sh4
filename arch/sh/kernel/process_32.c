@@ -48,7 +48,7 @@ static void watchdog_trigger_immediate(void)
 	sh_wdt_write_csr(0xC2);
 }
 
-void machine_restart(char * __unused)
+void __weak machine_restart(char * __unused)
 {
 	local_irq_disable();
 

@@ -58,7 +58,29 @@ static int __init stxh205_sh4_devices_setup(void)
 }
 core_initcall(stxh205_sh4_devices_setup);
 
-
+void machine_restart(char * __unused)
+{
+	struct sysconf_field *sc;
+#if 0
+         sc = sysconf_claim(SYSCONF(498), 0, 0, "st40_mask");
+         sysconf_write(sc, 0);
+         sc = sysconf_claim(SYSCONF(475), 2, 2, "st40_reset");
+         sysconf_write(sc, 0);
+#else
+         sc = sysconf_claim(SYSCONF(19), 0, 0, "st40_mask");
+	 if (sc) {
+	     sysconf_write(sc, 0);
+	     sc = sysconf_claim(SYSCONF(15), 0, 31, "st40_reset");
+	     if (sc) {
+		 sysconf_write(sc, 0xFFFF00FE);
+	     } else {
+		 printk(KERN_ERR "cannot claim SYSCFG15, reset aborted\n");
+	     }
+	 } else {
+	     printk(KERN_ERR "cannot claim SYSCFG19, reset aborted\n");
+	 }
+#endif
+}
 
 /* Interrupt initialisation ----------------------------------------------- */
 
