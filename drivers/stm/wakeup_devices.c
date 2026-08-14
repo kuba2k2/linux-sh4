@@ -16,6 +16,7 @@ int stm_get_wakeup_reason(void)
 {
 	return wokenup_by;
 }
+EXPORT_SYMBOL(stm_get_wakeup_reason);
 
 void stm_set_wakeup_reason(int irq)
 {
@@ -68,7 +69,7 @@ int stm_retrieve_wakeup_reason(void)
 			__func__, __func__);
 		return -1;
 	}
-	return platform_lpm_to_irq[ffs(c_wk_device) - 1];
+	return c_wk_device;
 }
 #else
 int stm_notify_wakeup_devices(struct stm_wakeup_devices *wkd)
@@ -128,4 +129,3 @@ int stm_check_wakeup_devices(struct stm_wakeup_devices *wkd)
 }
 
 EXPORT_SYMBOL(stm_check_wakeup_devices);
-
