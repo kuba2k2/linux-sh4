@@ -43,7 +43,6 @@ MODULE_LICENSE("GPL");
 #define IP101A_APS_ON			2   /* IP101A APS Mode bit */
 #define IP101A_IRQ_CONF_STATUS		0x11	/* Conf Info IRQ & Status Reg */
 #define	IP101A_IRQ_PIN_USED		(1<<15)
-#define	IP101A_IRQ_DEFAULT		IP101A_IRQ_PIN_USED
 
 static int ip175c_config_init(struct phy_device *phydev)
 {
@@ -182,6 +181,19 @@ static void ip101g_calibrate(struct phy_device *phydev)
 #define ip101g_calibrate(p)
 #endif
 
+static int ip101a_config_intr(struct phy_device *phydev)
+{
+	int c;
+	c = phy_read(phydev, IP101A_IRQ_CONF_STATUS);
+	if (c < 0)
+		return c;
+	if (phydev->interrupts == PHY_INTERRUPT_ENABLED)
+		c |= IP101A_IRQ_PIN_USED;
+	else
+		c &= ~IP101A_IRQ_PIN_USED;
+	return phy_write(phydev, IP101A_IRQ_CONF_STATUS, c);
+}
+
 static int ip101a_config_init(struct phy_device *phydev)
 {
 	int c;
@@ -190,7 +202,8 @@ static int ip101a_config_init(struct phy_device *phydev)
 	if (c < 0)
 		return c;
 
-	c = phy_write(phydev, IP101A_IRQ_CONF_STATUS, IP101A_IRQ_DEFAULT);
+	/* Clear interrupt mask */
+	c = phy_write(phydev, IP101A_IRQ_CONF_STATUS, 0);
 	if (c < 0)
 		return c;
 
@@ -273,6 +286,7 @@ static struct phy_driver ip101a_driver = {
 	.config_aneg	= &genphy_config_aneg,
 	.read_status	= &genphy_read_status,
 	.flags		= PHY_HAS_INTERRUPT,
+	.config_intr    = ip101a_config_intr,
 	.ack_interrupt	= ip101a_ack_interrupt,
 	.suspend	= genphy_suspend,
 	.resume		= genphy_resume,
