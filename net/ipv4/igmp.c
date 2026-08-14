@@ -915,6 +915,8 @@ static void igmp_heard_query(struct in_device *in_dev, struct sk_buff *skb,
 	read_unlock(&in_dev->mc_list_lock);
 }
 
+static char suppress_report_listening = 0;
+
 int igmp_rcv(struct sk_buff *skb)
 {
 	/* This basically follows the spec line by line -- see RFC1112 */
@@ -950,9 +952,11 @@ int igmp_rcv(struct sk_buff *skb)
 		if (skb_rtable(skb)->fl.iif == 0)
 			break;
 		/* don't rely on MC router hearing unicast reports */
-		if (skb->pkt_type == PACKET_MULTICAST ||
-		    skb->pkt_type == PACKET_BROADCAST)
-			igmp_heard_report(in_dev, ih->group);
+                if (!suppress_report_listening) {
+			if (skb->pkt_type == PACKET_MULTICAST ||
+			    skb->pkt_type == PACKET_BROADCAST)
+				igmp_heard_report(in_dev, ih->group);
+                }
 		break;
 	case IGMP_PIM:
 #ifdef CONFIG_IP_PIMSM_V1
@@ -2605,9 +2609,36 @@ static const struct file_operations igmp_mcf_seq_fops = {
 	.release	=	seq_release_net,
 };
 
+static int proc_read_suppress_report_listening(char *page, char **start,
+					       off_t off, int count,
+					       int *eof, void *data) {
+	int len;
+	char *suppress_report_listening = (char*)data;
+
+	len = sprintf(page, "%d\n", *suppress_report_listening);
+
+	return len;
+}
+
+static int proc_write_suppress_report_listening(struct file *file,
+						const char *buffer,
+						unsigned long count,
+						void *data)
+{
+       char *suppress_report_listening = (char*)data;
+
+       if (count == 0 || copy_from_user(suppress_report_listening, buffer, 1))
+	       return -EFAULT;
+
+       *suppress_report_listening = *suppress_report_listening == '0' ? 0 : 1;
+
+       return count;
+}
+
 static int igmp_net_init(struct net *net)
 {
 	struct proc_dir_entry *pde;
+	struct proc_dir_entry *suppress_report_listening_proc;
 
 	pde = proc_net_fops_create(net, "igmp", S_IRUGO, &igmp_mc_seq_fops);
 	if (!pde)
@@ -2615,6 +2646,13 @@ static int igmp_net_init(struct net *net)
 	pde = proc_net_fops_create(net, "mcfilter", S_IRUGO, &igmp_mcf_seq_fops);
 	if (!pde)
 		goto out_mcfilter;
+
+	suppress_report_listening_proc = create_proc_entry("igmp_suppress_report_listening", S_IWUGO, NULL);
+
+	suppress_report_listening_proc->data = &suppress_report_listening;
+	suppress_report_listening_proc->read_proc = proc_read_suppress_report_listening;
+	suppress_report_listening_proc->write_proc = proc_write_suppress_report_listening;
+
 	return 0;
 
 out_mcfilter:
