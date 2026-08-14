@@ -735,7 +735,7 @@ void __init pmb_init(void)
 	uc_mapping = pmb_calc(__pa(__uncached_start), __uncached_end - __uncached_start,
 		 P3SEG-pmb_sizes[0].size, &entry, PMB_WT | PMB_UB);
 #endif
-	ram_mapping = pmb_calc(__MEMORY_START, __MEMORY_SIZE, P1SEG, 0, PMB_C);
+	ram_mapping = pmb_calc(__MEMORY_START, 512 * 1024 * 1024, P1SEG, 0, PMB_C);
 
 	entry = NR_PMB_ENTRIES-1;
 	__get_pmb_entry(&uc_vpn, &uc_ppn, &uc_flags, entry);
