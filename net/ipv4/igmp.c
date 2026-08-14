@@ -96,6 +96,7 @@
 #include <net/route.h>
 #include <net/sock.h>
 #include <net/checksum.h>
+#include <linux/igmp_stat.h>
 #include <linux/netfilter_ipv4.h>
 #ifdef CONFIG_IP_MROUTE
 #include <linux/mroute.h>
@@ -942,6 +943,11 @@ int igmp_rcv(struct sk_buff *skb)
 	}
 
 	ih = igmp_hdr(skb);
+
+	if (igmp_stat_is_enabled(in_dev->igmp_stat)) {
+		igmp_stat_check_join_delay(in_dev, ih->group);
+	}
+
 	switch (ih->type) {
 	case IGMP_HOST_MEMBERSHIP_QUERY:
 		igmp_heard_query(in_dev, skb, len);
@@ -1205,6 +1211,7 @@ void ip_mc_inc_group(struct in_device *in_dev, __be32 addr)
 	for (im=in_dev->mc_list; im; im=im->next) {
 		if (im->multiaddr == addr) {
 			im->users++;
+			im->join_time = ktime_get_real();
 			ip_mc_add_src(in_dev, &addr, MCAST_EXCLUDE, 0, NULL, 0);
 			goto out;
 		}
@@ -1214,6 +1221,7 @@ void ip_mc_inc_group(struct in_device *in_dev, __be32 addr)
 	if (!im)
 		goto out;
 
+	im->join_time = ktime_get_real();
 	im->users = 1;
 	im->interface = in_dev;
 	in_dev_hold(in_dev);
@@ -1247,6 +1255,9 @@ void ip_mc_inc_group(struct in_device *in_dev, __be32 addr)
 	if (!in_dev->dead)
 		ip_rt_multicast_event(in_dev);
 out:
+	write_lock_bh(&in_dev->mc_list_lock);
+	igmp_update_statistic(in_dev->igmp_stat, addr, IGMP_JOIN_GROUP, 0);
+	write_unlock_bh(&in_dev->mc_list_lock);
 	return;
 }
 
@@ -1284,6 +1295,9 @@ void ip_mc_dec_group(struct in_device *in_dev, __be32 addr)
 
 	for (ip=&in_dev->mc_list; (i=*ip)!=NULL; ip=&i->next) {
 		if (i->multiaddr == addr) {
+			write_lock_bh(&in_dev->mc_list_lock);
+			igmp_update_statistic(in_dev->igmp_stat, addr, IGMP_LEAVE_GROUP, 0);
+			write_unlock_bh(&in_dev->mc_list_lock);
 			if (--i->users == 0) {
 				write_lock_bh(&in_dev->mc_list_lock);
 				*ip = i->next;
@@ -1353,6 +1367,8 @@ void ip_mc_init_dev(struct in_device *in_dev)
 	ASSERT_RTNL();
 
 	in_dev->mc_tomb = NULL;
+	igmp_init_statistic(&in_dev->igmp_stat);
+	igmp_enable_statistic(in_dev->igmp_stat, false);
 #ifdef CONFIG_IP_MULTICAST
 	in_dev->mr_gq_running = 0;
 	setup_timer(&in_dev->mr_gq_timer, igmp_gq_timer_expire,
@@ -1396,6 +1412,7 @@ void ip_mc_destroy_dev(struct in_device *in_dev)
 	ip_mc_down(in_dev);
 
 	write_lock_bh(&in_dev->mc_list_lock);
+	igmp_destroy_statistic(&in_dev->igmp_stat);
 	while ((i = in_dev->mc_list) != NULL) {
 		in_dev->mc_list = i->next;
 		in_dev->mc_count--;
@@ -1805,6 +1822,7 @@ int ip_mc_join_group(struct sock *sk , struct ip_mreqn *imr)
 	iml->sfmode = MCAST_EXCLUDE;
 	inet->mc_list = iml;
 	ip_mc_inc_group(in_dev, addr);
+
 	err = 0;
 done:
 	rtnl_unlock();
@@ -2647,6 +2665,10 @@ static int igmp_net_init(struct net *net)
 	if (!pde)
 		goto out_mcfilter;
 
+	pde = create_igmp_stat_proc(net, THIS_MODULE);
+	if (!pde)
+		goto out_igmp_stat;
+
 	suppress_report_listening_proc = create_proc_entry("igmp_suppress_report_listening", S_IWUGO, NULL);
 
 	suppress_report_listening_proc->data = &suppress_report_listening;
@@ -2655,6 +2677,8 @@ static int igmp_net_init(struct net *net)
 
 	return 0;
 
+out_igmp_stat:
+	proc_net_remove(net, "mcfilter");
 out_mcfilter:
 	proc_net_remove(net, "igmp");
 out_igmp:
@@ -2665,6 +2689,7 @@ static void igmp_net_exit(struct net *net)
 {
 	proc_net_remove(net, "mcfilter");
 	proc_net_remove(net, "igmp");
+	remove_igmp_stat_proc(net);
 }
 
 static struct pernet_operations igmp_net_ops = {
