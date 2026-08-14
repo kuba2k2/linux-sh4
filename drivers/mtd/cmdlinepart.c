@@ -153,11 +153,13 @@ static struct mtd_partition * newpart(char *s,
 	/* test if more partitions are following */
 	if (*s == ',')
 	{
+#if 0
 		if (size == SIZE_REMAINING)
 		{
 			printk(KERN_ERR ERRP "no partitions allowed after a fill-up partition\n");
 			return NULL;
 		}
+#endif
 		/* more partitions follow, parse them */
 		parts = newpart(s + 1, &s, num_parts, this_part + 1,
 				&extra_mem, extra_mem_size);
@@ -319,10 +321,14 @@ static int parse_cmdline_partitions(struct mtd_info *master,
 		{
 			for(i = 0, offset = 0; i < part->num_parts; i++)
 			{
+#if 0
 				if (part->parts[i].offset == OFFSET_CONTINUOUS)
 				  part->parts[i].offset = offset;
 				else
 				  offset = part->parts[i].offset;
+#else
+				offset = part->parts[i].offset;
+#endif
 				if (part->parts[i].size == SIZE_REMAINING)
 				  part->parts[i].size = master->size - offset;
 				if (offset + part->parts[i].size > master->size)
