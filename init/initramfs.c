@@ -9,6 +9,8 @@
 #include <linux/syscalls.h>
 #include <linux/utime.h>
 
+#include <asm/io.h>
+
 static __initdata char *message;
 static void __init error(char *x)
 {
@@ -481,6 +483,40 @@ static int __init retain_initrd_param(char *str)
 }
 __setup("retain_initrd", retain_initrd_param);
 
+/* If we want the rootfs on initramfs so we mount initramfs over the
+ * rootfs before we unpack it. The little dance we do by creating a
+ * pivot point and moving the root to that is in fact necessary
+ * because lookups of "." don't resolve mountpoints.
+ */
+static inline void __init overmount_rootfs(void)
+   {
+#ifdef CONFIG_EARLYUSERSPACE_ON_TMPFS
+    char pivot[] = "/pivot";
+    mm_segment_t oldfs = get_fs();
+
+    set_fs(KERNEL_DS);
+
+    if (sys_mkdir(pivot, 0700) < 0)
+    goto err;
+    if (sys_mount("tmpfs", pivot, "tmpfs", 0, "size=90%"))
+    goto err;
+
+    /* Below here errors are unlikely and icky to deal with. */
+    sys_chdir(pivot);
+    sys_mount(".", "/", NULL, MS_MOVE, NULL);
+    sys_chdir(".");
+    sys_chroot(".");
+    printk(KERN_INFO "Overmounted tmpfs\n");
+    goto out;
+
+    err:
+    printk(KERN_ERR "Overmount error\n");
+
+    out:
+    set_fs(oldfs);
+#endif /* CONFIG_EARLYUSERSPACE_ON_TMPFS */
+}
+
 extern char __initramfs_start[], __initramfs_end[];
 #include <linux/initrd.h>
 #include <linux/kexec.h>
@@ -573,6 +609,24 @@ static int __init populate_rootfs(void)
 	if (err)
 		panic(err);	/* Failed to decompress INTERNAL initramfs */
 	if (initrd_start) {
+#ifdef CONFIG_KREATV_VIP
+		int initrd_in_videomem = 1;
+		if (!(((initrd_start >= 0x90000000) &&
+		       (initrd_start < 0xA0000000)) ||
+		      (initrd_start >= 0xB0000000))) {
+			initrd_in_videomem = 0;
+		}
+		if (initrd_in_videomem) {
+			uint32_t vid_mem_start;
+			uint32_t size = 0;
+			vid_mem_start = 0x60000000;
+			size = initrd_end - initrd_start;
+			initrd_start = (initrd_start & ~0xf0000000) | vid_mem_start;
+			initrd_end = (initrd_end & ~0xf0000000) | vid_mem_start;
+			initrd_start = (uint32_t) ioremap_nocache(initrd_start, size);
+			initrd_end = initrd_start + size;
+		}
+#endif
 #ifdef CONFIG_BLK_DEV_RAM
 		int fd;
 		printk(KERN_INFO "Trying to unpack rootfs image as initramfs...\n");
@@ -583,6 +637,9 @@ static int __init populate_rootfs(void)
 			return 0;
 		} else {
 			clean_rootfs();
+#ifdef CONFIG_EARLYUSERSPACE_ON_TMPFS
+			overmount_rootfs();
+#endif /* CONFIG_EARLYUSERSPACE_ON_TMPFS */
 			unpack_to_rootfs(__initramfs_start,
 				 __initramfs_end - __initramfs_start);
 		}
@@ -593,14 +650,29 @@ static int __init populate_rootfs(void)
 			sys_write(fd, (char *)initrd_start,
 					initrd_end - initrd_start);
 			sys_close(fd);
+#ifdef CONFIG_KREATV_VIP
+			if (initrd_in_videomem) {
+				iounmap((void*)initrd_start);
+			}
+			else
+#endif
 			free_initrd();
 		}
 #else
 		printk(KERN_INFO "Unpacking initramfs...\n");
+#ifdef CONFIG_EARLYUSERSPACE_ON_TMPFS
+		overmount_rootfs();
+#endif /* CONFIG_EARLYUSERSPACE_ON_TMPFS */
 		err = unpack_to_rootfs((char *)initrd_start,
 			initrd_end - initrd_start);
 		if (err)
 			printk(KERN_EMERG "Initramfs unpacking failed: %s\n", err);
+#ifdef CONFIG_KREATV_VIP
+		if (initrd_in_videomem) {
+			iounmap((void*)initrd_start);
+		}
+		else
+#endif
 		free_initrd();
 #endif
 	}
