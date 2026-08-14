@@ -550,6 +550,7 @@ void __init stxh205_configure_usb(int port)
 	platform_device_register(&stxh205_usb_devices[port]);
 }
 
+#ifdef CONFIG_STM_MIPHY
 static void stxh205_pcie_mp_select(int port)
 {
 }
@@ -669,3 +670,4 @@ void __init stxh205_configure_sata(void)
 {
 	platform_device_register(&stxh205_sata_device);
 }
+#endif
