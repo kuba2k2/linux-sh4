@@ -36,6 +36,7 @@ static struct console asc_console;
 #endif
 
 struct asc_port asc_ports[ASC_MAX_PORTS];
+EXPORT_SYMBOL(asc_ports);
 
 /*---- Forward function declarations---------------------------*/
 static int  asc_request_irq(struct uart_port *);
@@ -92,7 +93,7 @@ static inline void asc_disable_rx_interrupts(struct uart_port *port)
 	}
 }
 
-static inline void asc_enable_rx_interrupts(struct uart_port *port)
+static void asc_enable_rx_interrupts(struct uart_port *port)
 {
 	struct asc_port *ascport = container_of(port, struct asc_port, port);
 
@@ -102,6 +103,7 @@ static inline void asc_enable_rx_interrupts(struct uart_port *port)
 		asc_out(port, INTEN, ascport->inten);
 	}
 }
+EXPORT_SYMBOL(asc_enable_rx_interrupts);
 
 /*----------------------------------------------------------------------*/
 
@@ -332,6 +334,7 @@ static void __devinit asc_init_port(struct asc_port *ascport,
 	ascport->hw_flow_control = plat_data->hw_flow_control;
 	ascport->txfifo_bug = plat_data->txfifo_bug;
 }
+EXPORT_SYMBOL(asc_init_port);
 
 static struct uart_driver asc_uart_driver = {
 	.owner		= THIS_MODULE,
@@ -702,6 +705,7 @@ void asc_set_termios_cflag(struct asc_port *ascport, int cflag, int baud)
 
 	spin_unlock_irqrestore(&port->lock, flags);
 }
+EXPORT_SYMBOL(asc_set_termios_cflag);
 
 
 static inline unsigned asc_hw_txroom(struct uart_port *port)
