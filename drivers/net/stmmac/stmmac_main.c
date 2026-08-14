@@ -44,7 +44,12 @@
 #include <linux/debugfs.h>
 #include <linux/seq_file.h>
 #endif
+#include <linux/notifier.h>
 #include "stmmac.h"
+
+typedef int (K_FILTER)(struct sk_buff*);
+K_FILTER *kfilter;
+EXPORT_SYMBOL(kfilter);
 
 #undef STMMAC_DEBUG
 /*#define STMMAC_DEBUG*/
@@ -982,6 +987,24 @@ static void stmmac_check_ether_addr(struct stmmac_priv *priv)
  *  0 on success and an appropriate (-)ve integer as defined in errno.h
  *  file on failure.
  */
+
+static struct net_device *notify_dev = NULL;
+
+static int notify_reboot(struct notifier_block* this,
+                         unsigned long code, void* data)
+{
+	struct stmmac_priv *priv = netdev_priv(notify_dev);
+	priv->hw->dma->stop_rx(priv->ioaddr);
+	priv->hw->dma->stop_tx(priv->ioaddr);
+	return NOTIFY_DONE;
+}
+
+extern int register_machine_restart_notifier(struct notifier_block* nb);
+
+static struct notifier_block reboot_notifier = {
+	.notifier_call = notify_reboot,
+};
+
 static int stmmac_open(struct net_device *dev)
 {
 	struct stmmac_priv *priv = netdev_priv(dev);
@@ -1162,7 +1185,8 @@ static int stmmac_release(struct net_device *dev)
 
 #ifdef CONFIG_STMMAC_TIMER
 	/* Stop and release the timer */
-	stmmac_close_ext_timer(priv->tm->timer_callb);
+	if (likely(priv->tm->enable))
+		stmmac_close_ext_timer(priv->tm->timer_callb);
 	if (priv->tm != NULL)
 		kfree(priv->tm);
 #endif
@@ -1476,10 +1500,14 @@ static int stmmac_rx(struct stmmac_priv *priv, int limit)
 			if (unlikely(!priv->rx_coe)) {
 				/* No csum for the old mac 10/100 devices */
 				skb->ip_summed = CHECKSUM_NONE;
-				netif_receive_skb(skb);
+				if (!kfilter || kfilter(skb)) {
+					netif_receive_skb(skb);
+				}
 			} else {
 				skb->ip_summed = CHECKSUM_UNNECESSARY;
-				napi_gro_receive(&priv->napi, skb);
+				if (!kfilter || kfilter(skb)) {
+					napi_gro_receive(&priv->napi, skb);
+				}
 			}
 
 			priv->dev->stats.rx_packets++;
@@ -2057,6 +2085,9 @@ struct stmmac_priv *stmmac_dvr_probe(struct device *device,
 		goto error;
 	}
 
+	//notify_dev = ndev;
+	//register_machine_restart_notifier(&reboot_notifier);
+
 	return priv;
 
 error:
@@ -2110,7 +2141,8 @@ int stmmac_suspend(struct net_device *ndev)
 	netif_stop_queue(ndev);
 
 #ifdef CONFIG_STMMAC_TIMER
-	priv->tm->timer_stop(priv->tm->timer_callb);
+	if (likely(priv->tm->enable))
+		priv->tm->timer_stop(priv->tm->timer_callb);
 	if (likely(priv->tm->enable))
 		dis_ic = 1;
 #endif
