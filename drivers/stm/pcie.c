@@ -492,7 +492,7 @@ static int __devinit stm_pcie_hw_setup(struct device *dev,
 	 * presumably
 	 */
 	dbi_writel(priv, CONFIG_MEMORY_START, IN0_MEM_ADDR_START);
-	dbi_writel(priv, CONFIG_MEMORY_START + CONFIG_MEMORY_SIZE - 1,
+	dbi_writel(priv, CONFIG_MEMORY_START + (memory_end - memory_start) - 1,
 		   IN0_MEM_ADDR_LIMIT);
 	/* Disable the 2nd region */
 	dbi_writel(priv, ~0, IN1_MEM_ADDR_START);
