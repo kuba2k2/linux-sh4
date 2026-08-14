@@ -358,6 +358,7 @@ static void sh_timer_start(void *priv)
 {
 	struct sh_tmu_priv *p = priv;
 
+	clk_enable(p->clk);
 	sh_tmu_write(p, TCR, 0x0020);
 	sh_tmu_start_stop_ch(p, 1);
 }
@@ -368,6 +369,7 @@ static void sh_timer_stop(void *priv)
 
 	sh_tmu_start_stop_ch(p, 0);
 	sh_tmu_write(p, TCR, 0x0000);
+	clk_disable(p->clk);
 }
 
 static void sh_timer_set_rate(void *priv, unsigned long rate)
@@ -438,7 +440,6 @@ struct sh_timer_callb *sh_timer_register(void *handler, void *data)
 	}
 
 	/* Channel is stopped and irq off */
-	sh_timer_stop(p);
 	sh_tmu_write(p, TCOR, 0xffffffff);
 	sh_tmu_write(p, TCNT, 0xffffffff);
 	p->rate = clk_get_rate(p->clk) / 4;
@@ -456,7 +457,8 @@ void sh_timer_unregister(void *priv)
 {
 	struct sh_tmu_priv *p = priv;
 
-	sh_tmu_disable(p);
+	/* disable interrupts in TMU block */
+	sh_tmu_write(p, TCR, 0x0000);
 	remove_irq(p->irqaction.irq, &p->irqaction);
 	kfree(p->tm.fnc);
 	p->tm.fnc = NULL;
