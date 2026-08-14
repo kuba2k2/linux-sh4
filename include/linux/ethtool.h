@@ -34,7 +34,7 @@ struct ethtool_cmd {
 	__u8	reserved2;
 	__u32	lp_advertising;	/* Features the link partner advertises */
 	__u32	eee;		/* Energy-Efficient Etehrnet */
-	__u32	reserved[2];
+	__u32	reserved[1];
 };
 
 static inline void ethtool_cmd_speed_set(struct ethtool_cmd *ep,
