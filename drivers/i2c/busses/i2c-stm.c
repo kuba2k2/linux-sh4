@@ -486,6 +486,7 @@ be_fsm_start:
 
 	case IIC_FSM_DATA_READ:
 		dbg_print2("-Read\n");
+		udelay(10);
 		/* Clear the RX buffer */
 		idx = (ssc_load32(adap, SSC_RX_FSTAT) & SSC_RX_FSTAT_STATUS);
 		if (!idx && (ssc_load32(adap, SSC_STA) & SSC_STA_RIR))
