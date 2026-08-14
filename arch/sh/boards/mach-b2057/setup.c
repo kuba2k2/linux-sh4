@@ -294,6 +294,7 @@ static int __init device_init(void)
 
 	stxh205_configure_mmc(&(struct stxh205_mmc_config) {
 			.emmc = 0,
+			.broken_wp = 0,
 		});
 
 	stxh205_configure_nand(&(struct stm_nand_config) {
@@ -354,4 +355,3 @@ static int __init b2057_hom_register(void)
 
 module_init(b2057_hom_register);
 #endif
-
