@@ -49,7 +49,7 @@ static atomic_t trapped;
 				sizeof(struct iphdr) + sizeof(struct ethhdr))
 
 #ifdef CONFIG_NWHW_CONFIG
-void nwhw_uconfig(struct net_device *);
+void nwhw_config(struct net_device *);
 #endif
 
 static void zap_completion_queue(void);
@@ -735,7 +735,7 @@ int netpoll_setup(struct netpoll *np)
 		/* Configuring the network hardware from the command line,
 		   enabling the NWHW_CONFIG support, we are quite sure that the
 		   network devices properties must be set manually. */
-		nwhw_uconfig(ndev);
+		nwhw_config(ndev);
 #endif
 
 		printk(KERN_INFO "%s: device %s not up yet, forcing it\n",
