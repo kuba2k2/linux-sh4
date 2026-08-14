@@ -142,6 +142,46 @@ static int ip1001_config_init(struct phy_device *phydev)
 	return 0;
 }
 
+#ifdef CONFIG_CPU_SUBTYPE_STXH205
+static void ip101g_calibrate(struct phy_device *phydev)
+{
+	/* Calibration values for 101G PHY according to ST H207
+	 * cut1 errata. */
+	if (boot_cpu_data.cut_major > 1)
+		return;
+
+	phy_write(phydev, 20, 0x000e);
+	phy_write(phydev, 31, 0x8c19);
+
+	phy_write(phydev, 20, 0x0001);
+	phy_write(phydev, 22, 0x2020);
+	phy_write(phydev, 23, 0x0000);
+
+	phy_write(phydev, 20, 0x0000);
+	phy_write(phydev, 16, 0x2188);
+	phy_write(phydev, 31, 0xc842);
+
+	phy_write(phydev, 20, 0x0001);
+	phy_write(phydev, 31, 0x9402);
+
+	phy_write(phydev, 20, 0x0003);
+	phy_write(phydev, 31, 0x7ad8);
+
+	phy_write(phydev, 20, 0x0004);
+	phy_write(phydev, 31, 0x52fe);
+
+	phy_write(phydev, 20, 0x0005);
+	phy_write(phydev, 31, 0x6efa);
+
+	phy_write(phydev, 20, 0x0008);
+	phy_write(phydev, 31, 0xff00);
+
+	phy_write(phydev, 20, 0x0010);
+}
+#else
+#define ip101g_calibrate(p)
+#endif
+
 static int ip101a_config_init(struct phy_device *phydev)
 {
 	int c;
@@ -153,6 +193,8 @@ static int ip101a_config_init(struct phy_device *phydev)
 	c = phy_write(phydev, IP101A_IRQ_CONF_STATUS, IP101A_IRQ_DEFAULT);
 	if (c < 0)
 		return c;
+
+	ip101g_calibrate(phydev);
 
 	/* Enable Auto Power Saving mode */
 	c = phy_read(phydev, IP10XX_SPEC_CTRL_STATUS);
