@@ -266,4 +266,9 @@ endif
 source "fs/nls/Kconfig"
 source "fs/dlm/Kconfig"
 
+
+# Patched by YAFFS
+source "fs/yaffs2/Kconfig"
+
+
 endmenu
