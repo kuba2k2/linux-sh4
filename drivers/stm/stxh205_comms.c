@@ -435,11 +435,23 @@ static struct stm_pad_config * __init stxh205_configure_ssc_pads(
 	pad_config = stm_pad_config_alloc(num_pads, 0);
 
 	for (i = 0; i < num_pads; i++)
-		stm_pad_config_add_pio_bidir_named(pad_config,
-			confs[ssc][i][routing[i]].port,
-			confs[ssc][i][routing[i]].pin,
-			confs[ssc][i][routing[i]].alt,
-			names[i]);
+		if (num_pads == 3)
+			/* SPI */
+			stm_pad_config_add_pio_named(pad_config,
+				confs[ssc][i][routing[i]].port,
+				confs[ssc][i][routing[i]].pin,
+				(i == 2) ? stm_pad_gpio_direction_in
+				: stm_pad_gpio_direction_out,
+				0,
+				confs[ssc][i][routing[i]].alt,
+				names[i]);
+		else
+			/* I2C */
+			stm_pad_config_add_pio_bidir_named(pad_config,
+				confs[ssc][i][routing[i]].port,
+				confs[ssc][i][routing[i]].pin,
+				confs[ssc][i][routing[i]].alt,
+				names[i]);
 
 	return pad_config;
 };
