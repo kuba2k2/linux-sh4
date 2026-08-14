@@ -47,9 +47,12 @@ config EARLY_SCIF_CONSOLE_PORT
 	default "0xa4000150" if CPU_SH3
 	default "0x00000000"
 
+config EARLY_SERIAL_CONSOLE
+       bool "Use early serial console"
+
 config EARLY_PRINTK
 	bool "Early printk support"
-	depends on SH_STANDARD_BIOS || EARLY_SCIF_CONSOLE
+	depends on SH_STANDARD_BIOS || EARLY_SCIF_CONSOLE || EARLY_SERIAL_CONSOLE
 	help
 	  Say Y here to redirect kernel printk messages to the serial port
 	  used by the SH-IPL bootloader, starting very early in the boot
