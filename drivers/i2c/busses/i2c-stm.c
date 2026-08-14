@@ -1137,6 +1137,11 @@ static void iic_stm_setup_timing(struct iic_ssc *adap)
 	ssc_store32(adap, SSC_NOISE_SUPP_WIDTH, 0);
 #endif
 
+	if (check_fastmode(adap)) {
+		ssc_store32(adap, SSC_NOISE_SUPP_WIDTH, 0);
+		ssc_store32(adap, SSC_NOISE_SUPP_WIDTH_DATAOUT, 1);
+	}
+
 #ifdef CONFIG_I2C_DEBUG_BUS
 	iic_stm_timing_trace(adap);
 #endif
