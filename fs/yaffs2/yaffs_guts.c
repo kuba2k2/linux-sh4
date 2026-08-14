@@ -4831,7 +4831,7 @@ int yaffs_WriteDataToFile(yaffs_Object * in, const __u8 * buffer, loff_t offset,
 
 			nToWriteBack =
 			    (nBytesRead >
-			     (start + n)) ? nBytesRead : (start + n);
+			     ((int)start + n)) ? nBytesRead : (start + n);
 
 		} else {
 			nToCopy = dev->nDataBytesPerChunk - start;
@@ -5501,7 +5501,7 @@ static int yaffs_Scan(yaffs_Device * dev)
 		   state, sequenceNumber));
 
 		if (state == YAFFS_BLOCK_STATE_DEAD) {
-			T(YAFFS_TRACE_BAD_BLOCKS,
+			T(YAFFS_TRACE_SCAN_DEBUG,
 			  (TSTR("block %d is bad" TENDSTR), blk));
 		} else if (state == YAFFS_BLOCK_STATE_EMPTY) {
 			T(YAFFS_TRACE_SCAN_DEBUG,

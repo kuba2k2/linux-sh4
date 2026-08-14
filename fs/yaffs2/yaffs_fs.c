@@ -95,6 +95,12 @@ extern const char *yaffs_guts_c_version;
 #include "yaffs_mtdif1.h"
 #include "yaffs_mtdif2.h"
 
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 27))
+#define YAFFS_USE_WRITE_BEGIN_END 1
+#else
+#define YAFFS_USE_WRITE_BEGIN_END 0
+#endif
+
 unsigned int yaffs_traceMask = YAFFS_TRACE_BAD_BLOCKS;
 unsigned int yaffs_wr_attempts = YAFFS_WR_ATTEMPTS;
 
@@ -120,6 +126,17 @@ static void yaffs_read_inode(struct inode *inode);
 static struct inode * yaffs_iget(struct super_block *sb, unsigned long ino);
 #endif
 
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 18))
+#define yaffs_inode_to_obj_lv(iptr) ((iptr)->i_private)
+#else
+#define yaffs_inode_to_obj_lv(iptr) ((iptr)->u.generic_ip)
+#endif
+
+#define yaffs_inode_to_obj(iptr) \
+  ((struct yaffs_obj *)(yaffs_inode_to_obj_lv(iptr)))
+
+//#define yaffs_dentry_to_obj(dptr) yaffs_inode_to_obj((dptr)->d_inode)
+
 /*#define T(x) printk x */
 
 #if (LINUX_VERSION_CODE > KERNEL_VERSION(2,6,18))
@@ -141,6 +158,9 @@ static void yaffs_put_super(struct super_block *sb);
 
 static ssize_t yaffs_file_write(struct file *f, const char *buf, size_t n,
 				loff_t * pos);
+
+static ssize_t yaffs_hold_space(struct file *f);
+static void yaffs_release_space(struct file *f);
 
 #if (LINUX_VERSION_CODE > KERNEL_VERSION(2,6,17))
 static int yaffs_file_flush(struct file *file, fl_owner_t id);
@@ -196,7 +216,7 @@ static int yaffs_statfs(struct super_block *sb, struct kstatfs *buf);
 static int yaffs_statfs(struct super_block *sb, struct statfs *buf);
 #endif
 
-static void yaffs_put_inode(struct inode *inode);
+/*static void yaffs_put_inode(struct inode *inode);*/
 static void yaffs_delete_inode(struct inode *);
 static void yaffs_clear_inode(struct inode *);
 
@@ -206,10 +226,20 @@ static int yaffs_writepage(struct page *page, struct writeback_control *wbc);
 #else
 static int yaffs_writepage(struct page *page);
 #endif
+
+#if (YAFFS_USE_WRITE_BEGIN_END != 0)
+static int yaffs_write_begin(struct file *filp, struct address_space *mapping,
+                             loff_t pos, unsigned len, unsigned flags,
+                             struct page **pagep, void **fsdata);
+static int yaffs_write_end(struct file *filp, struct address_space *mapping,
+                           loff_t pos, unsigned len, unsigned copied,
+                           struct page *pg, void *fsdadata);
+#else
 static int yaffs_prepare_write(struct file *f, struct page *pg,
 			       unsigned offset, unsigned to);
 static int yaffs_commit_write(struct file *f, struct page *pg, unsigned offset,
 			      unsigned to);
+#endif
 
 static int yaffs_readlink(struct dentry *dentry, char __user * buffer,
 			  int buflen);
@@ -222,8 +252,13 @@ static int yaffs_follow_link(struct dentry *dentry, struct nameidata *nd);
 static struct address_space_operations yaffs_file_address_operations = {
 	.readpage = yaffs_readpage,
 	.writepage = yaffs_writepage,
-	.prepare_write = yaffs_prepare_write,
-	.commit_write = yaffs_commit_write,
+#if (YAFFS_USE_WRITE_BEGIN_END > 0)
+        .write_begin = yaffs_write_begin,
+        .write_end = yaffs_write_end,
+#else
+        .write_begin = yaffs_prepare_write,
+	.write_end = yaffs_commit_write,
+#endif
 };
 
 #if (LINUX_VERSION_CODE > KERNEL_VERSION(2,6,22))
@@ -301,7 +336,7 @@ static struct super_operations yaffs_super_ops = {
 #ifndef YAFFS_USE_OWN_IGET
 	.read_inode = yaffs_read_inode,
 #endif
-	.put_inode = yaffs_put_inode,
+/*	.put_inode = yaffs_put_inode, */
 	.put_super = yaffs_put_super,
 	.delete_inode = yaffs_delete_inode,
 	.clear_inode = yaffs_clear_inode,
@@ -448,6 +483,7 @@ static struct dentry *yaffs_lookup(struct inode *dir, struct dentry *dentry)
 /* For now put inode is just for debugging
  * Put inode is called when the inode **structure** is put.
  */
+#if 0
 static void yaffs_put_inode(struct inode *inode)
 {
 	T(YAFFS_TRACE_OS,
@@ -455,7 +491,7 @@ static void yaffs_put_inode(struct inode *inode)
 	   atomic_read(&inode->i_count)));
 
 }
-
+#endif
 /* clear is called to tell the fs to release any per-inode data it holds */
 static void yaffs_clear_inode(struct inode *inode)
 {
@@ -683,6 +719,66 @@ static int yaffs_writepage(struct page *page)
 	return (nWritten == nBytes) ? 0 : -ENOSPC;
 }
 
+#if (YAFFS_USE_WRITE_BEGIN_END > 0)
+static int yaffs_write_begin(struct file *filp, struct address_space *mapping,
+                             loff_t pos, unsigned len, unsigned flags,
+                             struct page **pagep, void **fsdata)
+{
+  struct page *pg = NULL;
+  pgoff_t index = pos >> PAGE_CACHE_SHIFT;
+
+  int ret = 0;
+  int space_held = 0;
+
+  /* Get a page */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 28)
+  pg = grab_cache_page_write_begin(mapping, index, flags);
+#else
+  pg = __grab_cache_page(mapping, index);
+#endif
+
+  *pagep = pg;
+  if (!pg) {
+    ret = -ENOMEM;
+    goto out;
+  }
+  yaffs_trace(YAFFS_TRACE_OS,
+              "start yaffs_write_begin index %d(%x) uptodate %d",
+              (int)index, (int)index, Page_Uptodate(pg) ? 1 : 0);
+
+  /* Get fs space */
+  space_held = yaffs_hold_space(filp);
+
+  if (!space_held) {
+    ret = -ENOSPC;
+    goto out;
+  }
+
+  /* Update page if required */
+
+  if (!Page_Uptodate(pg))
+    ret = yaffs_readpage_nolock(filp, pg);
+
+  if (ret)
+    goto out;
+
+  /* Happy path return */
+  yaffs_trace(YAFFS_TRACE_OS, "end yaffs_write_begin - ok");
+
+  return 0;
+
+ out:
+  yaffs_trace(YAFFS_TRACE_OS,
+              "end yaffs_write_begin fail returning %d", ret);
+  if (space_held)
+    yaffs_release_space(filp);
+  if (pg) {
+    unlock_page(pg);
+    page_cache_release(pg);
+  }
+  return ret;
+}
+#else
 static int yaffs_prepare_write(struct file *f, struct page *pg,
 			       unsigned offset, unsigned to)
 {
@@ -694,7 +790,41 @@ static int yaffs_prepare_write(struct file *f, struct page *pg,
 	return 0;
 
 }
+#endif
 
+#if (YAFFS_USE_WRITE_BEGIN_END > 0)
+static int yaffs_write_end(struct file *filp, struct address_space *mapping,
+                           loff_t pos, unsigned len, unsigned copied,
+                           struct page *pg, void *fsdadata)
+{
+  int ret = 0;
+  void *addr, *kva;
+  uint32_t offset_into_page = pos & (PAGE_CACHE_SIZE - 1);
+
+  kva = kmap(pg);
+  addr = kva + offset_into_page;
+
+  yaffs_trace(YAFFS_TRACE_OS,
+              "yaffs_write_end addr %p pos %x n_bytes %d",
+              addr, (unsigned)pos, copied);
+
+  ret = yaffs_file_write(filp, addr, copied, &pos);
+
+  if (ret != copied) {
+    yaffs_trace(YAFFS_TRACE_OS,
+                "yaffs_write_end not same size ret %d  copied %d",
+                ret, copied);
+    SetPageError(pg);
+  }
+
+  kunmap(pg);
+
+  yaffs_release_space(filp);
+  unlock_page(pg);
+  page_cache_release(pg);
+  return ret;
+}
+#else
 static int yaffs_commit_write(struct file *f, struct page *pg, unsigned offset,
 			      unsigned to)
 {
@@ -731,6 +861,7 @@ static int yaffs_commit_write(struct file *f, struct page *pg, unsigned offset,
 	return nWritten == nBytes ? 0 : nWritten;
 
 }
+#endif
 
 static void yaffs_FillInodeFromObject(struct inode *inode, yaffs_Object * obj)
 {
@@ -930,6 +1061,37 @@ static ssize_t yaffs_file_write(struct file *f, const char *buf, size_t n,
 	return nWritten == 0 ? -ENOSPC : nWritten;
 }
 
+static ssize_t yaffs_hold_space(struct file *f)
+{
+  yaffs_Object *obj;
+  yaffs_Device *dev;
+
+  int n_free_chunks;
+
+  obj = yaffs_DentryToObject(f->f_dentry);
+  dev = obj->myDev;
+
+  yaffs_GrossLock(dev);
+
+  n_free_chunks = yaffs_GetNumberOfFreeChunks(dev);
+
+  yaffs_GrossUnlock(dev);
+
+  return (n_free_chunks > 20) ? 1 : 0;
+}
+
+static void yaffs_release_space(struct file *f)
+{
+  yaffs_Object *obj;
+  yaffs_Device *dev;
+
+  obj = yaffs_DentryToObject(f->f_dentry);
+  dev = obj->myDev;
+
+  yaffs_GrossLock(dev);
+  yaffs_GrossUnlock(dev);
+}
+
 static int yaffs_readdir(struct file *f, void *dirent, filldir_t filldir)
 {
 	yaffs_Object *obj;
@@ -1038,8 +1200,8 @@ static int yaffs_mknod(struct inode *dir, struct dentry *dentry, int mode,
 	yaffs_Object *parent = yaffs_InodeToObject(dir);
 
 	int error = -ENOSPC;
-	uid_t uid = current->fsuid;
-	gid_t gid = (dir->i_mode & S_ISGID) ? dir->i_gid : current->fsgid;
+	uid_t uid = current->cred->fsuid;
+	gid_t gid = (dir->i_mode & S_ISGID) ? dir->i_gid : current->cred->fsgid;
 
 	if((dir->i_mode & S_ISGID) && S_ISDIR(mode))
 		mode |= S_ISGID;
@@ -1218,8 +1380,8 @@ static int yaffs_symlink(struct inode *dir, struct dentry *dentry,
 {
 	yaffs_Object *obj;
 	yaffs_Device *dev;
-	uid_t uid = current->fsuid;
-	gid_t gid = (dir->i_mode & S_ISGID) ? dir->i_gid : current->fsgid;
+	uid_t uid = current->cred->fsuid;
+	gid_t gid = (dir->i_mode & S_ISGID) ? dir->i_gid : current->cred->fsgid;
 
 	T(YAFFS_TRACE_OS, (KERN_DEBUG "yaffs_symlink\n"));
 
@@ -1756,7 +1918,7 @@ static struct super_block *yaffs_internal_read_super(int yaffsVersion,
 	T(YAFFS_TRACE_OS, (" block_markbad %p\n", mtd->block_markbad));
 	T(YAFFS_TRACE_OS, (" %s %d\n", WRITE_SIZE_STR, WRITE_SIZE(mtd)));
 	T(YAFFS_TRACE_OS, (" oobsize %d\n", mtd->oobsize));
-	T(YAFFS_TRACE_OS, (" erasesize %d\n", mtd->erasesize));
+	T(YAFFS_TRACE_OS, (" erasesize %ld\n", mtd->erasesize));
 	T(YAFFS_TRACE_OS, (" size %d\n", mtd->size));
 
 #ifdef CONFIG_YAFFS_AUTO_YAFFS2
@@ -1853,7 +2015,6 @@ static struct super_block *yaffs_internal_read_super(int yaffsVersion,
 	dev->name = mtd->name;
 
 	/* Set up the memory size parameters.... */
-
 	nBlocks = mtd->size / (YAFFS_CHUNKS_PER_BLOCK * YAFFS_BYTES_PER_CHUNK);
 	dev->startBlock = 0;
 	dev->endBlock = nBlocks - 1;
@@ -1880,8 +2041,11 @@ static struct super_block *yaffs_internal_read_super(int yaffsVersion,
 		dev->totalBytesPerChunk = mtd->oobblock;
 		dev->nChunksPerBlock = mtd->erasesize / mtd->oobblock;
 #endif
-		nBlocks = mtd->size / mtd->erasesize;
-
+                {
+                  uint64_t res = mtd->size;
+                  do_div (res, mtd->erasesize);
+                  nBlocks = res;
+                }
 		dev->startBlock = 0;
 		dev->endBlock = nBlocks - 1;
 	} else {
@@ -2304,7 +2468,7 @@ static int __init init_yaffs_fs(void)
 	/* Install the proc_fs entry */
 	my_proc_entry = create_proc_entry("yaffs",
 					       S_IRUGO | S_IFREG,
-					       &proc_root);
+					       NULL);
 
 	if (my_proc_entry) {
 		my_proc_entry->write_proc = yaffs_proc_write;
@@ -2350,7 +2514,7 @@ static void __exit exit_yaffs_fs(void)
 	T(YAFFS_TRACE_ALWAYS, ("yaffs " __DATE__ " " __TIME__
 			       " removing. \n"));
 
-	remove_proc_entry("yaffs", &proc_root);
+	remove_proc_entry("yaffs", NULL);
 
 	fsinst = fs_to_install;
 
