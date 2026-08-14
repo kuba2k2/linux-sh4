@@ -124,8 +124,7 @@
   OR32((_ddr_base) + DDR_PHY_PIR, DDR_PHY_PIR_PLL_RESET),		\
   OR32((_ddr_base) + DDR_PHY_PIR, DDR_PHY_PIR_PLL_PD),            	\
 									\
-  POKE32((_ddr_base) + DDR_PHY_ACIOCR, -1),                       	\
-  UPDATE32((_ddr_base) + DDR_PHY_ACIOCR, ~1, 0),                  	\
+  POKE32((_ddr_base) + DDR_PHY_ACIOCR, 0x1BFC3F18),                    	\
 									\
   OR32((_ddr_base) + DDR_PHY_DXCCR, DDR_PHY_DXCCR_PDR),           	\
 									\
